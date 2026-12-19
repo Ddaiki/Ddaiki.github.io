@@ -143,9 +143,11 @@ def main():
     # 既にある番号を引き継ぐ
     old_s = list(csv.DictReader(open(SCSV, encoding='utf-8-sig'))) if os.path.exists(SCSV) else []
     s_by_key = {}
+    for s in old_s:  # 代表名を先に、別名は他の代表名とぶつからない時だけ
+        s_by_key[norm_name(s['代表名'])] = s['瓦師ID']
     for s in old_s:
-        for a in [s['代表名']] + [x for x in s['別名'].split('／') if x]:
-            s_by_key[norm_name(a)] = s['瓦師ID']
+        for a in [x for x in s['別名'].split('／') if x]:
+            s_by_key.setdefault(norm_name(a), s['瓦師ID'])
     next_s = max([int(s['瓦師ID'][1:]) for s in old_s] + [0]) + 1
     old_r = list(csv.DictReader(open(RCSV, encoding='utf-8-sig'))) if os.path.exists(RCSV) else []
     r_by_key = {x['キー']: x for x in old_r}
