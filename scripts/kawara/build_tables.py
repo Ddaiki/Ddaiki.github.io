@@ -36,12 +36,19 @@ def norm_name(n):
     n = re.sub(r'(製瓦場作|作之|造之|製|作|造)$', '', n)
     return n
 
-# 報告書などの根拠で同じ人と分かった物（正規化した名前 → 代表の正規化名）
-SAME_PERSON = {
-    '横山': ('横山源三郎', '相国寺本堂の報告書で「昭和十三修補・大佛横山」の刻印と「京ト大仏横山源三郎」の箆書が同じ修理（NDL 14092051 コマ39）'),
+# 報告書などの根拠で同じ人と分かった行（刻印のid → 代表の正規化名, 根拠）
+# 名前だけで決めると別の時代の同姓の人まで混ざるので、行ごとに書く
+SAME_PERSON_ROWS = {
+    '174': ('横山源三郎', '相国寺本堂の報告書で「昭和十三修補・大佛横山」の刻印と「京ト大仏横山源三郎」の箆書が同じ修理（NDL 14092051 コマ39）'),
+    '175': ('横山源三郎', '相国寺本堂の報告書で「昭和十三修補・大佛横山」の刻印と「京ト大仏横山源三郎」の箆書が同じ修理（NDL 14092051 コマ39）'),
 }
 
 GENERIC = {'左衛門','右衛門','兵衛','太郎','次郎','三郎','衛門','加賀','左エ門','作','製'}
+
+def person_key(r):
+    if r['id'] in SAME_PERSON_ROWS:
+        return SAME_PERSON_ROWS[r['id']][0]
+    return norm_name(r['瓦師名'])
 
 def strip_title(n):
     return re.sub(r'^(藤原朝臣|藤原|秦|平安城|大佛|大仏)', '', n)
@@ -147,10 +154,9 @@ def main():
     # 瓦師
     groups = defaultdict(list)
     for r in rows:
-        k = norm_name(r['瓦師名'])
+        k = person_key(r)
         if not k:
             continue
-        k = SAME_PERSON.get(k, (k,))[0]
         groups[k].append(r)
     sid = {}
     for k in sorted(groups, key=lambda k: min(int(r['id']) for r in groups[k])):
@@ -199,8 +205,7 @@ def main():
 
     # kawara.csv に付ける列
     for r in rows:
-        k = norm_name(r['瓦師名']); k = SAME_PERSON.get(k, (k,))[0] if k else k
-        r['瓦師ID'] = sid.get(k, '')
+        r['瓦師ID'] = sid.get(person_key(r), '')
         r['報告書ID'] = rid.get(r.get('_rkey'), '')
         r['銘の種類'] = kind_of(r)
         if not r.get('確認の状態'):
@@ -232,7 +237,7 @@ def main():
             if mycity and c2 and not (mycity & c2):
                 continue
             cand.append(sid[k2])
-        note = SAME_PERSON[[x for x in SAME_PERSON if SAME_PERSON[x][0] == k][0]][1] if any(v[0] == k for v in SAME_PERSON.values()) else ''
+        note = '／'.join(OrderedDict.fromkeys(SAME_PERSON_ROWS[r['id']][1] for r in rr if r['id'] in SAME_PERSON_ROWS))
         out.append({'瓦師ID': sid[k], '代表名': rep, '別名': '／'.join(n for n in names if n != rep),
                     '所在（記載）': '／'.join(OrderedDict.fromkeys(blank(r['瓦師所在']) for r in rr if blank(r['瓦師所在']))),
                     '今の市町村': '／'.join(OrderedDict.fromkeys(r['瓦師所在の今の市町村'] for r in rr if r['瓦師所在の今の市町村'])),
