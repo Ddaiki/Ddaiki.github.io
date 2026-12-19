@@ -129,16 +129,18 @@
         <th>報告書名</th>
         <th>銘記場所</th>
         <th>備考</th>
+        <th>写真</th>
       </tr>
     </thead>
     <tbody id="tableBody">
-      <tr><td colspan="13" class="loading">データを読み込み中...</td></tr>
+      <tr><td colspan="14" class="loading">データを読み込み中...</td></tr>
     </tbody>
   </table>
 </div>
 
 <footer>
   <p>データ出典：各文化財修理工事報告書 / © 2025 Daiki Hasegawa</p>
+  <p>「写真」は国立国会図書館デジタルコレクションのコマを開きます。個人送信の資料は、見る人も国立国会図書館の利用者登録とログインが必要です。</p>
 </footer>
 
 <script>
@@ -158,14 +160,14 @@
       document.getElementById('info').textContent = `全 ${allRows.length} 件`;
     })
     .catch(() => {
-      document.getElementById('tableBody').innerHTML = '<tr><td colspan="13" class="no-result">データの読み込みに失敗しました。スプレッドシートの公開設定を確認してください。</td></tr>';
+      document.getElementById('tableBody').innerHTML = '<tr><td colspan="14" class="no-result">データの読み込みに失敗しました。スプレッドシートの公開設定を確認してください。</td></tr>';
       document.getElementById('info').textContent = '';
     });
 
   function renderTable(rows) {
     const tbody = document.getElementById('tableBody');
     if (rows.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="13" class="no-result">該当するデータがありません</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="14" class="no-result">該当するデータがありません</td></tr>';
       return;
     }
     // 列の対応: A=0,B=1,C=3,D=4,E=5,F=6,G=7,H=8,J=9,L=11,M=12,N=13,P=14,Q=15
@@ -184,9 +186,18 @@
         <td>${c[11]||''}</td>
         <td>${c[14]||''}</td>
         <td>${c[16]||''}</td>
+        <td>${photoLink(c[20])}</td>
       </tr>
     `).join('');
     document.getElementById('info').textContent = `${rows.length} 件表示中`;
+  }
+
+  // 写真の列（シートのU列）: 国立国会図書館デジタルコレクションのコマへのリンクだけを出す
+  function photoLink(v) {
+    const u = String(v || '').trim();
+    const m = u.match(/^https:\/\/dl\.ndl\.go\.jp\/pid\/(\d+)\/1\/(\d+)$/);
+    if (!m) return '';
+    return `<a href="https://dl.ndl.go.jp/pid/${m[1]}/1/${m[2]}" target="_blank" rel="noopener">コマ${m[2]}</a>`;
   }
 
   function filterTable() {
