@@ -14,6 +14,8 @@ D = os.path.join(os.path.dirname(__file__), '..', '..', 'data', 'kawara')
 KCSV = os.path.join(D, 'kawara.csv')
 SCSV = os.path.join(D, 'kawarashi.csv')
 RCSV = os.path.join(D, 'reports.csv')
+MAPCSV = os.path.join(D, 'report_map.csv')
+CHKCSV = os.path.join(D, 'checks.csv')
 CATALOG = sys.argv[1] if len(sys.argv) > 1 else None
 
 BASE = ['id','瓦師所在','B列','都道府県','現区画','役職','印','瓦師名','細工人など','その他銘記','銘記年号','西暦',
@@ -168,8 +170,17 @@ def main():
             sid[k] = 'K%04d' % next_s; next_s += 1
 
     # 報告書（1冊を1行。同じ本は資料番号か書名でまとめる）
+    # 手で決めた「建物→報告書」の対応（自動の照合より先に使う）
+    hand = {}
+    if os.path.exists(MAPCSV):
+        for x in csv.DictReader(open(MAPCSV, encoding='utf-8-sig')):
+            hand[(x['建造物'], x['建物'])] = x
     def rkey(r):
         title = blank(r['報告書名'])
+        hm = hand.get((blank(r['建造物']), blank(r['建物']))) or hand.get((blank(r['建造物']), '*'))
+        if hm and (not title or tnorm(hm['書名'])[:8] in tnorm(title)):
+            m = {'title': hm['書名'], 'pub_year': hm['刊行年'], 'digital_url': 'https://dl.ndl.go.jp/pid/' + hm['NDL資料番号']}
+            return 'P:' + hm['NDL資料番号'], m, '手で対応（report_map.csv）: ' + hm['根拠']
         m, how = match_catalog(cat, blank(r['建造物']), blank(r['建物']), title)
         if m:
             k = 'P:' + (pid_of(m) or tnorm(m['title']))
@@ -205,13 +216,25 @@ def main():
             '照合のしかた': prev['照合のしかた'] if hand else how,
         }
 
+    # 手で確かめた結果（確認の状態・銘の種類・写真）
+    checks = {}
+    if os.path.exists(CHKCSV):
+        for x in csv.DictReader(open(CHKCSV, encoding='utf-8-sig')):
+            checks.setdefault(x['刻印のid'], []).append(x)
+
     # kawara.csv に付ける列
     for r in rows:
         r['瓦師ID'] = sid.get(person_key(r), '')
         r['報告書ID'] = rid.get(r.get('_rkey'), '')
         r['銘の種類'] = kind_of(r)
-        if not r.get('確認の状態'):
-            r['確認の状態'] = '手入力（未分類）' if int(r['id']) <= 483 else '本文だけ'
+        r['確認の状態'] = '手入力（未分類）' if int(r['id']) <= 483 else (r.get('確認の状態') if r.get('確認の状態') not in ('', '手入力（未分類）') else '本文だけ')
+        for c in checks.get(r['id'], []):
+            if c['確認の状態']:
+                r['確認の状態'] = c['確認の状態']
+            if c['銘の種類']:
+                r['銘の種類'] = c['銘の種類']
+            if c['写真'] and not blank(r['写真']):
+                r['写真'] = c['写真']  # 元の値が空の時だけ入れる
         r['西暦年'] = year_of(r)
         r['瓦師所在の今の市町村'] = city_of(r)
     with open(KCSV, 'w', encoding='utf-8', newline='') as f:

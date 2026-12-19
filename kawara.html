@@ -222,7 +222,7 @@
   const bldg = r => [v(r['建造物']), v(r['建物'])].filter(Boolean).join(' ');
 
   const DETAIL = ['その他銘記','細工人など','印','棟梁','備考','建造物所在','宗派など','都道府県','瓦師所在の今の市町村','確認の状態','記録者'];
-  const needsCheck = r => r['確認の状態'] === '本文だけ' || /要確認/.test(r['備考'] || '') || COR.has(String(r.id));
+  const needsCheck = r => ['本文だけ', '写真あり（照合前）'].includes(r['確認の状態']) || /要確認/.test(r['備考'] || '') || COR.has(String(r.id));
   const kindTag = r => (v(r['銘の種類']) && r['銘の種類'] !== '不明') ? `<span class="tag">${esc(r['銘の種類'])}</span>` : '';
   const checkTag = r => needsCheck(r) ? '<span class="tag warn">要確認</span>' : '';
   function detailHTML(r) {
@@ -364,7 +364,7 @@
   });
   $('moreBtn').addEventListener('click', () => { shown += PAGE; render(); });
 
-  const getText = u => fetch(u).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); });
+  const getText = u => fetch(u, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); });
   // 別表が読めなくても一覧は出す
   const getSub = u => getText(u).then(parseCSV).catch(() => []);
   Promise.all([getText(CSV_URL), getSub(SUB.kawarashi), getSub(SUB.reports), getSub(SUB.corrections)])

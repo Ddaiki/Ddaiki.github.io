@@ -131,7 +131,7 @@
     $('info').textContent = `地図に出ている ${sel.length} 件（住所と建物の両方が分かる ${placed} 件 / 全 ${rows.length} 件）`;
   }
 
-  Promise.all(['data/kawara/kawara.csv', 'data/kawara/places.csv'].map(u => fetch(u).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })))
+  Promise.all(['data/kawara/kawara.csv', 'data/kawara/places.csv'].map(u => fetch(u, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })))
     .then(([k, p]) => {
       const pl = parseCSV(p);
       const P = { maker: pl.filter(x => x['種類'] === '瓦師所在'),
