@@ -16,11 +16,13 @@ SCSV = os.path.join(D, 'kawarashi.csv')
 RCSV = os.path.join(D, 'reports.csv')
 MAPCSV = os.path.join(D, 'report_map.csv')
 CHKCSV = os.path.join(D, 'checks.csv')
+PAGECSV = os.path.join(D, 'pages.csv')
+CORCSV = os.path.join(D, 'corrections.csv')
 CATALOG = sys.argv[1] if len(sys.argv) > 1 else None
 
 BASE = ['id','瓦師所在','B列','都道府県','現区画','役職','印','瓦師名','細工人など','その他銘記','銘記年号','西暦',
         '建造物','建物','報告書名','建造物所在','宗派など','銘記場所','棟梁','備考','記録者','写真']
-ADDED = ['瓦師ID','報告書ID','銘の種類','確認の状態','西暦年','瓦師所在の今の市町村']
+ADDED = ['瓦師ID','報告書ID','銘の種類','確認の状態','西暦年','瓦師所在の今の市町村','NDLのページ']
 
 def blank(s):
     t = (s or '').strip()
@@ -136,6 +138,48 @@ def match_catalog(cat, temple, bldg, title):
 def pid_of(x):
     return (x.get('digital_url') or '').rsplit('/', 1)[-1] if x else ''
 
+def koma_refs(text):
+    """「14088720 コマ39・49」「NDL 13267605 コマ28,29」などから (資料番号, コマ) を取り出す"""
+    out = []
+    for m in re.finditer(r'(\d{6,9})\s*コマ\s*(\d+(?:\s*[・,、]\s*\d+)*)', text or ''):
+        for k in re.split(r'\s*[・,、]\s*', m.group(2)):
+            out.append((m.group(1), k))
+    return out
+
+
+def pages_of(r, chk, cor, pg):
+    """NDLの該当ページ。「資料番号/コマ/種別」を「; 」でつなぐ。種別は 図版 か 本文"""
+    seen = OrderedDict()
+    def add(pid, k, kind):
+        key = (pid, str(int(k)))
+        if key not in seen:
+            seen[key] = kind
+            return
+        have = seen[key].split('・')
+        if kind in have or (kind == '本文（検索）'):
+            return  # 手で確かめた種別があれば自動検索の印は付けない
+        have = [h for h in have if h != '本文（検索）'] + [kind]
+        seen[key] = '・'.join(sorted(set(have), key=['図版', '本文'].index))
+    m = re.search(r'dl\.ndl\.go\.jp/pid/(\d+)/1/(\d+)', r.get('写真') or '')
+    if m:
+        add(m.group(1), m.group(2), '図版')
+    for c in chk:
+        kind = '図版' if c['確認の状態'].startswith('写真') or c['写真'] else '本文'
+        m = re.search(r'dl\.ndl\.go\.jp/pid/(\d+)/1/(\d+)', c['写真'] or '')
+        if m:
+            add(m.group(1), m.group(2), '図版')
+        for pid, k in koma_refs(c['根拠（資料番号・コマ）']):
+            add(pid, k, kind)
+    for pid, k in koma_refs(r.get('備考')):
+        add(pid, k, '本文')
+    for c in cor:
+        for pid, k in koma_refs(c['根拠（資料番号・コマ）']):
+            add(pid, k, '図版' if c['読み方'] in ('写真', '画像') else '本文')
+    for x in pg:
+        add(x['NDL資料番号'], x['コマ'], x['種別'] or '本文')
+    return '; '.join(f'{p}/{k}/{v}' for (p, k), v in seen.items())
+
+
 def main():
     rows = list(csv.DictReader(open(KCSV, encoding='utf-8-sig')))
     cat = None
@@ -218,6 +262,14 @@ def main():
 
     # 手で確かめた結果（確認の状態・銘の種類・写真）
     checks = {}
+    pages = {}
+    if os.path.exists(PAGECSV):
+        for x in csv.DictReader(open(PAGECSV, encoding='utf-8-sig')):
+            pages.setdefault(x['刻印のid'], []).append(x)
+    cors = {}
+    if os.path.exists(CORCSV):
+        for x in csv.DictReader(open(CORCSV, encoding='utf-8-sig')):
+            cors.setdefault(x['刻印のid'], []).append(x)
     if os.path.exists(CHKCSV):
         for x in csv.DictReader(open(CHKCSV, encoding='utf-8-sig')):
             checks.setdefault(x['刻印のid'], []).append(x)
@@ -237,6 +289,7 @@ def main():
                 r['写真'] = c['写真']  # 元の値が空の時だけ入れる
         r['西暦年'] = year_of(r)
         r['瓦師所在の今の市町村'] = city_of(r)
+        r['NDLのページ'] = pages_of(r, checks.get(r['id'], []), cors.get(r['id'], []), pages.get(r['id'], []))
     with open(KCSV, 'w', encoding='utf-8', newline='') as f:
         w = csv.DictWriter(f, fieldnames=BASE + ADDED, extrasaction='ignore', lineterminator='\n')
         w.writeheader(); w.writerows(rows)
