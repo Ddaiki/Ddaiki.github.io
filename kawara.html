@@ -214,7 +214,7 @@
   function pageLinks(r) {
     const items = String(r['NDLのページ'] || '').split(';').map(x => x.trim().split('/')).filter(x => /^\d+$/.test(x[0]) && /^\d+$/.test(x[1] || ''));
     const label = kind => kind === '本文（検索）' ? '検索' : (kind || '');
-    return items.map(([pid, k, kind]) => `<a href="https://dl.ndl.go.jp/pid/${pid}/1/${k}" target="_blank" rel="noopener" title="${esc(kind || '')}">コマ${k}${label(kind) ? `（${esc(label(kind))}）` : ''}</a>`).join(' ');
+    return items.map(([pid, k, kind, fig]) => `<a href="https://dl.ndl.go.jp/pid/${pid}/1/${k}" target="_blank" rel="noopener" title="${esc(kind || '')}">コマ${k}${label(kind) ? `（${esc(label(kind))}${fig ? `・${esc(fig)}` : ''}）` : ''}</a>`).join(' ');
   }
 
   const name = r => v(r['瓦師名']) || '（名前なし）';
