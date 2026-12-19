@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>瓦師の地図（試作） | Daiki Hasegawa</title>
+  <meta name="description" content="瓦刻印・箆書きデータベースの瓦師の住所と、仕事をした建物を線で結んだ地図（試作）。">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root { --ink: #2c2c2c; --sub: #666; --line: #e4e2dc; --bg: #fafaf8; --accent: #8a5a2b; }
+    html, body { height: 100%; }
+    body { font-family: 'Hiragino Sans', 'Meiryo', sans-serif; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; }
+    header { background: var(--ink); color: #fff; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+    header h1 { font-size: 1.05rem; }
+    header a { color: #ccc; font-size: 0.85rem; text-decoration: none; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px; background: #fff; border-bottom: 1px solid var(--line); font-size: 0.9rem; align-items: center; }
+    .bar input, .bar select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 0.95rem; }
+    .bar input { min-width: 12em; }
+    #info { color: var(--sub); font-size: 0.85rem; }
+    #map { flex: 1; min-height: 420px; }
+    .note { font-size: 0.78rem; color: var(--sub); padding: 6px 12px; background: #fff; border-top: 1px solid var(--line); }
+    .legend span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; vertical-align: middle; }
+    .leaflet-popup-content { font-size: 0.85rem; max-height: 260px; overflow: auto; }
+    .leaflet-popup-content ul { padding-left: 1.2em; }
+  </style>
+<!-- Google Analytics -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-LWYHBZDC4L"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-LWYHBZDC4L');
+</script>
+</head>
+<body>
+<header>
+  <a href="kawara.html">← 一覧に戻る</a>
+  <h1>瓦師の地図（試作）</h1>
+  <span class="legend" style="font-size:0.8rem">
+    <span style="background:#2f6db5"></span>瓦師の住所
+    <span style="background:#b5452f"></span>建物
+  </span>
+</header>
+<div class="bar">
+  <input type="search" id="q" placeholder="瓦師名・瓦師ID・建物で絞る">
+  <select id="era"><option value="">年代すべて</option></select>
+  <select id="kind"><option value="">銘の種類すべて</option></select>
+  <span id="info">読み込み中...</span>
+</div>
+<div id="map"></div>
+<div class="note">
+  点の位置は地名や寺の名前からのおおよその位置です（塔頭は本山の位置で代用）。住所が読み取れない瓦師は地図に出ていません。
+  位置の表は <a href="https://github.com/Ddaiki/Ddaiki.github.io/blob/main/data/kawara/places.csv">places.csv</a> で直せます。
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const v = s => { const t = String(s || '').trim(); return (t === '＊' || t === '*') ? '' : t; };
+  function parseCSV(text) {
+    const rows = []; let row = [], cell = '', q = false;
+    text = text.replace(/^\uFEFF/, '');
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    const head = rows.shift();
+    return rows.filter(r => r.some(x => x.trim())).map(r => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ''])));
+  }
+  const ERAS = [['中世以前', -Infinity, 1572], ['桃山', 1573, 1614], ['江戸前期', 1615, 1688], ['江戸中期', 1689, 1780],
+    ['江戸後期', 1781, 1867], ['明治', 1868, 1911], ['大正', 1912, 1925], ['昭和', 1926, 1988], ['平成以降', 1989, Infinity]];
+  const eraOf = y => y ? ERAS.find(([, a, b]) => y >= a && y <= b)[0] : '年代不明';
+
+  const map = L.map('map').setView([34.98, 135.76], 11);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+  const layer = L.layerGroup().addTo(map);
+  let rows = [];
+
+  function placeMaker(r, P) {
+    const t = r['瓦師所在'] || '';
+    const hit = P.maker.find(p => t.includes(p['照らし合わせる言葉']));
+    if (hit) return hit;
+    return P.city.get(r['瓦師所在の今の市町村']) || null;
+  }
+
+  function draw() {
+    layer.clearLayers();
+    const words = $('q').value.toLowerCase().split(/[\s　]+/).filter(Boolean);
+    const era = $('era').value, kind = $('kind').value;
+    const sel = rows.filter(r => r._from && r._to &&
+      words.every(w => r._text.includes(w)) && (!era || r._era === era) && (!kind || r['銘の種類'] === kind));
+    const links = new Map(), makers = new Map(), bldgs = new Map();
+    for (const r of sel) {
+      const k = r._from['表示名'] + '→' + r._to['表示名'];
+      if (!links.has(k)) links.set(k, { from: r._from, to: r._to, rows: [] });
+      links.get(k).rows.push(r);
+      if (!makers.has(r._from['表示名'])) makers.set(r._from['表示名'], { p: r._from, rows: [] });
+      makers.get(r._from['表示名']).rows.push(r);
+      if (!bldgs.has(r._to['表示名'])) bldgs.set(r._to['表示名'], { p: r._to, rows: [] });
+      bldgs.get(r._to['表示名']).rows.push(r);
+    }
+    const ll = p => [Number(p['緯度']), Number(p['経度'])];
+    const list = rs => '<ul>' + rs.slice(0, 40).map(r =>
+      `<li>${esc(v(r['瓦師名']))}（${esc([v(r['銘記年号']), r['西暦年']].filter(Boolean).join(' ') || '年代不明')}）${esc(v(r['建造物']))} ${esc(v(r['建物']))} <a href="kawara.html?q=${encodeURIComponent(r['瓦師ID'])}">${esc(r['瓦師ID'])}</a></li>`).join('') +
+      (rs.length > 40 ? `<li>ほか ${rs.length - 40} 件</li>` : '') + '</ul>';
+    for (const { from, to, rows: rs } of links.values()) {
+      if (from['表示名'] === to['表示名']) continue;
+      L.polyline([ll(from), ll(to)], { color: '#8a5a2b', weight: Math.min(1 + Math.log2(rs.length) * 1.5, 7), opacity: 0.55 })
+        .bindPopup(`<b>${esc(from['表示名'])} → ${esc(to['表示名'])}</b>（${rs.length}件）${list(rs)}`).addTo(layer);
+    }
+    for (const { p, rows: rs } of makers.values()) {
+      L.circleMarker(ll(p), { radius: 4 + Math.min(Math.sqrt(rs.length) * 1.6, 12), color: '#2f6db5', fillOpacity: 0.7, weight: 1 })
+        .bindPopup(`<b>瓦師の住所: ${esc(p['表示名'])}</b>（${rs.length}件）<br><small>${esc(p['メモ'] || '')}</small>${list(rs)}`).addTo(layer);
+    }
+    for (const { p, rows: rs } of bldgs.values()) {
+      L.circleMarker(ll(p), { radius: 4 + Math.min(Math.sqrt(rs.length) * 1.6, 12), color: '#b5452f', fillOpacity: 0.7, weight: 1 })
+        .bindPopup(`<b>建物: ${esc(p['表示名'])}</b>（${rs.length}件）<br><small>${esc(p['メモ'] || '')}</small>${list(rs)}`).addTo(layer);
+    }
+    const placed = rows.filter(r => r._from && r._to).length;
+    $('info').textContent = `地図に出ている ${sel.length} 件（住所と建物の両方が分かる ${placed} 件 / 全 ${rows.length} 件）`;
+  }
+
+  Promise.all(['data/kawara/kawara.csv', 'data/kawara/places.csv'].map(u => fetch(u).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })))
+    .then(([k, p]) => {
+      const pl = parseCSV(p);
+      const P = { maker: pl.filter(x => x['種類'] === '瓦師所在'),
+                  city: new Map(pl.filter(x => x['種類'] === '市町村').map(x => [x['照らし合わせる言葉'], x])),
+                  bldg: new Map(pl.filter(x => x['種類'] === '建造物').map(x => [x['照らし合わせる言葉'], x])) };
+      rows = parseCSV(k).map(r => {
+        const y = Number(r['西暦年']) || null;
+        return { ...r, _from: v(r['瓦師名']) ? placeMaker(r, P) : null, _to: P.bldg.get(v(r['建造物'])) || null, _era: eraOf(y),
+                 _text: [r['瓦師名'], r['瓦師ID'], r['瓦師所在'], r['建造物'], r['建物']].join(' ').toLowerCase() };
+      });
+      const cnt = (key) => { const m = new Map(); rows.forEach(r => m.set(r[key], (m.get(r[key]) || 0) + 1)); return m; };
+      const ec = cnt('_era');
+      $('era').insertAdjacentHTML('beforeend', [...ERAS.map(e => e[0]), '年代不明'].filter(e => ec.has(e)).map(e => `<option>${esc(e)}</option>`).join(''));
+      $('kind').insertAdjacentHTML('beforeend', [...cnt('銘の種類').keys()].filter(Boolean).map(e => `<option>${esc(e)}</option>`).join(''));
+      const q = new URLSearchParams(location.search).get('q'); if (q) $('q').value = q;
+      draw();
+    })
+    .catch(() => { $('info').textContent = 'データの読み込みに失敗しました。'; });
+  let t; $('q').addEventListener('input', () => { clearTimeout(t); t = setTimeout(draw, 200); });
+  $('era').addEventListener('change', draw); $('kind').addEventListener('change', draw);
+</script>
+</body>
+</html>

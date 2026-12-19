@@ -38,6 +38,7 @@
     .card .where { margin-top: 4px; font-size: 0.95rem; }
     .card details { margin-top: 6px; font-size: 0.85rem; }
     .card summary { color: var(--accent); cursor: pointer; }
+    .tag.warn { background: #fff4e0; border-color: #e8c48a; color: #8a5a2b; }
     .tag { display: inline-block; font-size: 0.75rem; border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; margin-right: 4px; background: #f6f4ef; }
 
     dl.detail { display: grid; grid-template-columns: 6.5em 1fr; gap: 2px 10px; margin-top: 6px; }
@@ -54,7 +55,7 @@
     td.year { white-space: nowrap; }
 
     @media (min-width: 900px) {
-      .filters { grid-template-columns: 2fr 1fr 1fr 1fr; align-items: end; }
+      .filters { grid-template-columns: 2fr 1fr 1fr 1fr 1fr; align-items: end; }
       .filters .row2 { display: contents; }
       .filters .opts { grid-column: 1 / -1; }
       .cards { display: none; }
@@ -81,6 +82,7 @@
   <p><a href="/">← トップに戻る</a></p>
   <h1>瓦刻印・箆書き一覧</h1>
   <p>文化財修理報告書から収集したデータベース</p>
+  <p style="margin-top:6px"><a href="kawara-map.html" style="color:#f0d9b5">地図で見る（瓦師の住所と建物を結ぶ・試作）</a></p>
 </header>
 
 <main class="wrap">
@@ -99,13 +101,22 @@
         <select id="fEra"><option value="">すべて</option></select>
       </div>
     </div>
-    <div>
-      <label for="fArea">瓦師の所在（現区画）</label>
-      <select id="fArea"><option value="">すべて</option></select>
+    <div class="row2">
+      <div>
+        <label for="fArea">瓦師の所在（現区画）</label>
+        <select id="fArea"><option value="">すべて</option></select>
+      </div>
+      <div>
+        <label for="fKind">銘の種類</label>
+        <select id="fKind"><option value="">すべて</option></select>
+      </div>
     </div>
     <div class="opts">
       <label style="font-size:0.9rem;color:inherit;display:flex;gap:4px;align-items:center;margin:0">
         <input type="checkbox" id="fPhoto"> 写真リンクありだけ
+      </label>
+      <label style="font-size:0.9rem;color:inherit;display:flex;gap:4px;align-items:center;margin:0">
+        <input type="checkbox" id="fCheck"> 要確認の行だけ
       </label>
       <span>並び順
         <select id="sort" style="width:auto;padding:5px 8px;font-size:0.9rem">
@@ -127,7 +138,7 @@
   <table id="table">
     <thead>
       <tr>
-        <th>瓦師名</th><th>役職</th><th>瓦師の所在</th><th>年号（西暦）</th><th>建造物</th><th>銘記場所</th><th>写真</th>
+        <th>瓦師名</th><th>役職</th><th>瓦師の所在</th><th>年号（西暦）</th><th>建造物</th><th>銘記場所</th><th>種類</th><th>写真</th>
       </tr>
     </thead>
     <tbody id="tbody"></tbody>
@@ -145,6 +156,9 @@
 <script>
   // 正本: このリポジトリの data/kawara/kawara.csv（1行目は列名）
   const CSV_URL = 'data/kawara/kawara.csv';
+  // 別表（瓦師・報告書・読みの直しの記録）
+  const SUB = { kawarashi: 'data/kawara/kawarashi.csv', reports: 'data/kawara/reports.csv', corrections: 'data/kawara/corrections.csv' };
+  let SHI = new Map(), REP = new Map(), COR = new Map();
   const PAGE = 100;
 
   const ERAS = [
@@ -182,6 +196,7 @@
   }
 
   function yearOf(r) {
+    if (v(r['西暦年'])) return Number(r['西暦年']);
     const m = v(r['西暦']).match(/(\d{3,4})/);
     return m ? Number(m[1]) : null;
   }
@@ -206,9 +221,26 @@
   const date = r => [v(r['銘記年号']), v(r['西暦']) && `（${v(r['西暦'])}）`].filter(Boolean).join(' ');
   const bldg = r => [v(r['建造物']), v(r['建物'])].filter(Boolean).join(' ');
 
-  const DETAIL = ['その他銘記','細工人など','印','棟梁','備考','報告書名','建造物所在','宗派など','都道府県','記録者'];
+  const DETAIL = ['その他銘記','細工人など','印','棟梁','備考','建造物所在','宗派など','都道府県','瓦師所在の今の市町村','確認の状態','記録者'];
+  const needsCheck = r => r['確認の状態'] === '本文だけ' || /要確認/.test(r['備考'] || '') || COR.has(String(r.id));
+  const kindTag = r => (v(r['銘の種類']) && r['銘の種類'] !== '不明') ? `<span class="tag">${esc(r['銘の種類'])}</span>` : '';
+  const checkTag = r => needsCheck(r) ? '<span class="tag warn">要確認</span>' : '';
   function detailHTML(r) {
-    const items = DETAIL.filter(k => v(r[k])).map(k => `<dt>${esc(k)}</dt><dd>${esc(v(r[k]))}</dd>`).join('');
+    let items = DETAIL.filter(k => v(r[k])).map(k => `<dt>${esc(k)}</dt><dd>${esc(v(r[k]))}</dd>`).join('');
+    const s = SHI.get(r['瓦師ID']);
+    if (s) {
+      const other = [s['別名'] && `別の書き方: ${s['別名']}`, s['最初の西暦年'] && `${s['最初の西暦年']}〜${s['最後の西暦年']}年`, `${s['件数']}件`].filter(Boolean).join('、');
+      items += `<dt>瓦師</dt><dd><a href="?q=${encodeURIComponent(s['瓦師ID'])}">${esc(s['瓦師ID'])} ${esc(s['代表名'])}</a>（${esc(other)}）${s['同じ人かもしれない瓦師ID（要確認）'] ? `<br>同じ人かもしれない: ${esc(s['同じ人かもしれない瓦師ID（要確認）'])}` : ''}</dd>`;
+    }
+    const rp = REP.get(r['報告書ID']);
+    if (rp || v(r['報告書名'])) {
+      const t = rp ? (rp['書名'] || v(r['報告書名'])) : v(r['報告書名']);
+      const ndl = rp && /^\d+$/.test(rp['NDL資料番号']) ? ` <a href="https://dl.ndl.go.jp/pid/${rp['NDL資料番号']}" target="_blank" rel="noopener">NDL</a>` : '';
+      items += `<dt>報告書</dt><dd>${esc(t || '（書名未確定）')}${rp && rp['刊行年'] ? `（${esc(rp['刊行年'])}）` : ''}${ndl}${rp ? ` <span class="tag">${esc(rp['報告書ID'])}</span>` : ''}</dd>`;
+    }
+    for (const c of COR.get(String(r.id)) || []) {
+      items += `<dt>読みの食い違い</dt><dd>${esc(c['列'])}: 「${esc(c['今の値'])}」→「${esc(c['別の読み・直し案'])}」（${esc(c['根拠（資料番号・コマ）'])}、${esc(c['状態'])}）</dd>`;
+    }
     return `<dl class="detail">${items || '<dt></dt><dd>ほかの記載はありません</dd>'}<dt>番号</dt><dd>${esc(r.id)}</dd></dl>`;
   }
 
@@ -231,6 +263,7 @@
     };
     opt($('fTemple'), fillSelect(null, all.map(r => v(r['建造物']))).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ja')));
     opt($('fArea'), fillSelect(null, all.map(r => v(r['現区画']))).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ja')));
+    opt($('fKind'), fillSelect(null, all.map(r => v(r['銘の種類']))).sort((a, b) => b[1] - a[1]));
     const eraCount = new Map(fillSelect(null, all.map(r => r._era)));
     opt($('fEra'), [...ERAS.map(e => e[0]), '不明'].filter(e => eraCount.has(e)).map(e => [e, eraCount.get(e)]));
 
@@ -241,17 +274,19 @@
     $('fEra').value = p.get('era') || '';
     $('fArea').value = p.get('area') || '';
     $('fPhoto').checked = p.get('photo') === '1';
+    $('fKind').value = p.get('kind') || '';
+    $('fCheck').checked = p.get('check') === '1';
     $('sort').value = p.get('sort') || 'id';
     render();
   }
 
   function filtered() {
     const words = $('q').value.toLowerCase().split(/[\s　]+/).filter(Boolean);
-    const t = $('fTemple').value, e = $('fEra').value, a = $('fArea').value, ph = $('fPhoto').checked;
+    const t = $('fTemple').value, e = $('fEra').value, a = $('fArea').value, ph = $('fPhoto').checked, kd = $('fKind').value, ck = $('fCheck').checked;
     let rows = all.filter(r =>
       words.every(w => r._text.includes(w)) &&
       (!t || v(r['建造物']) === t) && (!e || r._era === e) && (!a || v(r['現区画']) === a) &&
-      (!ph || photoLink(r['写真'])));
+      (!ph || photoLink(r['写真'])) && (!kd || v(r['銘の種類']) === kd) && (!ck || needsCheck(r)));
     const s = $('sort').value;
     const ja = (x, y) => x.localeCompare(y, 'ja');
     const byYear = dir => (x, y) => (x._year == null) - (y._year == null) || dir * ((x._year ?? 0) - (y._year ?? 0)) || x.id - y.id;
@@ -270,6 +305,8 @@
     if ($('fEra').value) p.set('era', $('fEra').value);
     if ($('fArea').value) p.set('area', $('fArea').value);
     if ($('fPhoto').checked) p.set('photo', '1');
+    if ($('fKind').value) p.set('kind', $('fKind').value);
+    if ($('fCheck').checked) p.set('check', '1');
     if ($('sort').value !== 'id') p.set('sort', $('sort').value);
     const qs = p.toString();
     history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
@@ -284,7 +321,7 @@
       <article class="card">
         <div class="who">${esc(name(r))}${v(r['役職']) ? `<span class="role">${esc(v(r['役職']))}</span>` : ''}</div>
         <div class="meta">${esc(area(r))}</div>
-        <div class="where">${esc(bldg(r))}${v(r['銘記場所']) ? `　<span class="tag">${esc(v(r['銘記場所']))}</span>` : ''}</div>
+        <div class="where">${esc(bldg(r))}${v(r['銘記場所']) ? `　<span class="tag">${esc(v(r['銘記場所']))}</span>` : ''}${kindTag(r)}${checkTag(r)}</div>
         <div class="meta">${esc(date(r) || '年代の記載なし')} ${r._era !== '不明' ? `<span class="tag">${esc(r._era)}</span>` : ''} ${photoLink(r['写真'])}</div>
         <details><summary>くわしく</summary>${detailHTML(r)}</details>
       </article>`).join('') : '<p class="empty">該当するデータがありません</p>';
@@ -297,10 +334,11 @@
         <td class="year">${esc(date(r))}</td>
         <td>${esc(bldg(r))}</td>
         <td>${esc(v(r['銘記場所']))}</td>
+        <td>${kindTag(r)}${checkTag(r)}</td>
         <td>${photoLink(r['写真'])}</td>
       </tr>
-      <tr class="more" data-for="${esc(r.id)}" hidden><td colspan="7">${detailHTML(r)}</td></tr>`).join('')
-      : '<tr><td colspan="7" class="empty">該当するデータがありません</td></tr>';
+      <tr class="more" data-for="${esc(r.id)}" hidden><td colspan="8">${detailHTML(r)}</td></tr>`).join('')
+      : '<tr><td colspan="8" class="empty">該当するデータがありません</td></tr>';
 
     const left = rows.length - page.length;
     $('moreBtn').hidden = left <= 0;
@@ -319,16 +357,23 @@
   let timer;
   const onChange = () => { shown = PAGE; saveURL(); render(); };
   $('q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(onChange, 150); });
-  ['fTemple', 'fEra', 'fArea', 'fPhoto', 'sort'].forEach(id => $(id).addEventListener('change', onChange));
+  ['fTemple', 'fEra', 'fArea', 'fPhoto', 'fKind', 'fCheck', 'sort'].forEach(id => $(id).addEventListener('change', onChange));
   $('reset').addEventListener('click', () => {
-    $('q').value = ''; $('fTemple').value = ''; $('fEra').value = ''; $('fArea').value = ''; $('fPhoto').checked = false; $('sort').value = 'id';
+    $('q').value = ''; $('fTemple').value = ''; $('fEra').value = ''; $('fArea').value = ''; $('fPhoto').checked = false; $('fKind').value = ''; $('fCheck').checked = false; $('sort').value = 'id';
     onChange();
   });
   $('moreBtn').addEventListener('click', () => { shown += PAGE; render(); });
 
-  fetch(CSV_URL)
-    .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
-    .then(t => init(parseCSV(t).map(r => ({ ...r, id: Number(r.id) }))))
+  const getText = u => fetch(u).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); });
+  // 別表が読めなくても一覧は出す
+  const getSub = u => getText(u).then(parseCSV).catch(() => []);
+  Promise.all([getText(CSV_URL), getSub(SUB.kawarashi), getSub(SUB.reports), getSub(SUB.corrections)])
+    .then(([t, shi, rep, cor]) => {
+      SHI = new Map(shi.map(x => [x['瓦師ID'], x]));
+      REP = new Map(rep.map(x => [x['報告書ID'], x]));
+      cor.forEach(c => { const k = String(c['刻印のid']); if (!COR.has(k)) COR.set(k, []); COR.get(k).push(c); });
+      init(parseCSV(t).map(r => ({ ...r, id: Number(r.id) })));
+    })
     .catch(() => { $('info').textContent = 'データの読み込みに失敗しました。'; });
 </script>
 
