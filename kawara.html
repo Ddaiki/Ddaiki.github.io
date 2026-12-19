@@ -113,7 +113,7 @@
     </div>
     <div class="opts">
       <label style="font-size:0.9rem;color:inherit;display:flex;gap:4px;align-items:center;margin:0">
-        <input type="checkbox" id="fPhoto"> 写真リンクありだけ
+        <input type="checkbox" id="fPhoto"> NDLのページありだけ
       </label>
       <label style="font-size:0.9rem;color:inherit;display:flex;gap:4px;align-items:center;margin:0">
         <input type="checkbox" id="fCheck"> 要確認の行だけ
@@ -138,7 +138,7 @@
   <table id="table">
     <thead>
       <tr>
-        <th>瓦師名</th><th>役職</th><th>瓦師の所在</th><th>年号（西暦）</th><th>建造物</th><th>銘記場所</th><th>種類</th><th>写真</th>
+        <th>瓦師名</th><th>役職</th><th>瓦師の所在</th><th>年号（西暦）</th><th>建造物</th><th>銘記場所</th><th>種類</th><th>NDLのページ</th>
       </tr>
     </thead>
     <tbody id="tbody"></tbody>
@@ -149,7 +149,7 @@
 
 <footer>
   <p>データ出典：各文化財修理工事報告書 / © 2025 Daiki Hasegawa</p>
-  <p>「写真」は国立国会図書館デジタルコレクションのコマを開きます。個人送信の資料は、見る人も国立国会図書館の利用者登録とログインが必要です。</p>
+  <p>「NDLのページ」は国立国会図書館デジタルコレクションの該当するコマを開きます（図版＝写真・拓本、本文＝その銘を書いた本文や表、検索＝全文検索で自動で見つけたページで中身は未確認）。個人送信の資料は、見る人も国立国会図書館の利用者登録とログインが必要です。</p>
   <p>「＊」（記載なし）は表示していません。</p>
 </footer>
 
@@ -210,10 +210,11 @@
     return '不明';
   }
 
-  function photoLink(u) {
-    const m = String(u || '').trim().match(/^https:\/\/dl\.ndl\.go\.jp\/pid\/(\d+)\/1\/(\d+)$/);
-    if (!m) return '';
-    return `<a href="https://dl.ndl.go.jp/pid/${m[1]}/1/${m[2]}" target="_blank" rel="noopener">コマ${m[2]}</a>`;
+  // NDLのページ: 「資料番号/コマ/種別」を「; 」でつないだもの。同じ資料が続く時は資料番号を省く
+  function pageLinks(r) {
+    const items = String(r['NDLのページ'] || '').split(';').map(x => x.trim().split('/')).filter(x => /^\d+$/.test(x[0]) && /^\d+$/.test(x[1] || ''));
+    const label = kind => kind === '本文（検索）' ? '検索' : (kind || '');
+    return items.map(([pid, k, kind]) => `<a href="https://dl.ndl.go.jp/pid/${pid}/1/${k}" target="_blank" rel="noopener" title="${esc(kind || '')}">コマ${k}${label(kind) ? `（${esc(label(kind))}）` : ''}</a>`).join(' ');
   }
 
   const name = r => v(r['瓦師名']) || '（名前なし）';
@@ -222,7 +223,7 @@
   const bldg = r => [v(r['建造物']), v(r['建物'])].filter(Boolean).join(' ');
 
   const DETAIL = ['その他銘記','細工人など','印','棟梁','備考','建造物所在','宗派など','都道府県','瓦師所在の今の市町村','確認の状態','記録者'];
-  const needsCheck = r => ['本文だけ', '写真あり（照合前）'].includes(r['確認の状態']) || /要確認/.test(r['備考'] || '') || COR.has(String(r.id));
+  const needsCheck = r => ['本文だけ', '写真あり（照合前）'].includes(r['確認の状態']) || /要確認/.test(r['備考'] || '') || (COR.get(String(r.id)) || []).some(c => c['状態'] === '未決');
   const kindTag = r => (v(r['銘の種類']) && r['銘の種類'] !== '不明') ? `<span class="tag">${esc(r['銘の種類'])}</span>` : '';
   const checkTag = r => needsCheck(r) ? '<span class="tag warn">要確認</span>' : '';
   function detailHTML(r) {
@@ -239,7 +240,8 @@
       items += `<dt>報告書</dt><dd>${esc(t || '（書名未確定）')}${rp && rp['刊行年'] ? `（${esc(rp['刊行年'])}）` : ''}${ndl}${rp ? ` <span class="tag">${esc(rp['報告書ID'])}</span>` : ''}</dd>`;
     }
     for (const c of COR.get(String(r.id)) || []) {
-      items += `<dt>読みの食い違い</dt><dd>${esc(c['列'])}: 「${esc(c['今の値'])}」→「${esc(c['別の読み・直し案'])}」（${esc(c['根拠（資料番号・コマ）'])}、${esc(c['状態'])}）</dd>`;
+      const done = c['状態'] === '訂正済み';
+      items += `<dt>${done ? '直した記録' : '読みの食い違い'}</dt><dd>${esc(c['列'])}: 元は「${esc(c['元の値'] || c['今の値'])}」→ ${done ? '直した値' : '別の読み'}「${esc(done ? c['直した値'] : c['別の読み・直し案'])}」（${esc(c['根拠（資料番号・コマ）'])}、${esc(c['状態'])}）</dd>`;
     }
     return `<dl class="detail">${items || '<dt></dt><dd>ほかの記載はありません</dd>'}<dt>番号</dt><dd>${esc(r.id)}</dd></dl>`;
   }
@@ -286,7 +288,7 @@
     let rows = all.filter(r =>
       words.every(w => r._text.includes(w)) &&
       (!t || v(r['建造物']) === t) && (!e || r._era === e) && (!a || v(r['現区画']) === a) &&
-      (!ph || photoLink(r['写真'])) && (!kd || v(r['銘の種類']) === kd) && (!ck || needsCheck(r)));
+      (!ph || pageLinks(r)) && (!kd || v(r['銘の種類']) === kd) && (!ck || needsCheck(r)));
     const s = $('sort').value;
     const ja = (x, y) => x.localeCompare(y, 'ja');
     const byYear = dir => (x, y) => (x._year == null) - (y._year == null) || dir * ((x._year ?? 0) - (y._year ?? 0)) || x.id - y.id;
@@ -322,7 +324,7 @@
         <div class="who">${esc(name(r))}${v(r['役職']) ? `<span class="role">${esc(v(r['役職']))}</span>` : ''}</div>
         <div class="meta">${esc(area(r))}</div>
         <div class="where">${esc(bldg(r))}${v(r['銘記場所']) ? `　<span class="tag">${esc(v(r['銘記場所']))}</span>` : ''}${kindTag(r)}${checkTag(r)}</div>
-        <div class="meta">${esc(date(r) || '年代の記載なし')} ${r._era !== '不明' ? `<span class="tag">${esc(r._era)}</span>` : ''} ${photoLink(r['写真'])}</div>
+        <div class="meta">${esc(date(r) || '年代の記載なし')} ${r._era !== '不明' ? `<span class="tag">${esc(r._era)}</span>` : ''} ${pageLinks(r)}</div>
         <details><summary>くわしく</summary>${detailHTML(r)}</details>
       </article>`).join('') : '<p class="empty">該当するデータがありません</p>';
 
@@ -335,7 +337,7 @@
         <td>${esc(bldg(r))}</td>
         <td>${esc(v(r['銘記場所']))}</td>
         <td>${kindTag(r)}${checkTag(r)}</td>
-        <td>${photoLink(r['写真'])}</td>
+        <td>${pageLinks(r)}</td>
       </tr>
       <tr class="more" data-for="${esc(r.id)}" hidden><td colspan="8">${detailHTML(r)}</td></tr>`).join('')
       : '<tr><td colspan="8" class="empty">該当するデータがありません</td></tr>';
