@@ -82,7 +82,7 @@
   <p><a href="/">← トップに戻る</a></p>
   <h1>瓦刻印・箆書き一覧</h1>
   <p>文化財修理報告書から収集したデータベース</p>
-  <p style="margin-top:6px"><a href="kawara-map.html" style="color:#f0d9b5">地図で見る（瓦師の住所と建物を結ぶ・試作）</a></p>
+  <p style="margin-top:6px"><a href="kawara-map.html" style="color:#f0d9b5">地図で見る（瓦師の住所と建物を結ぶ・試作）</a> ／ <a href="kawara-keifu.html" style="color:#f0d9b5">主な瓦師の家系と産地（年代順）</a></p>
 </header>
 
 <main class="wrap">
@@ -223,6 +223,8 @@
   const bldg = r => [v(r['建造物']), v(r['建物'])].filter(Boolean).join(' ');
 
   const DETAIL = ['その他銘記','細工人など','印','棟梁','備考','建造物所在','宗派など','都道府県','瓦師所在の今の市町村','確認の状態','出典の種類','記録者'];
+  // 同じ瓦が別の資料にも載っている行（番号のリンク）
+  const sameLinks = ids => ids.split('／').filter(Boolean).map(id => `<a href="?q=%23${encodeURIComponent(id)}">番号${esc(id)}</a>`).join('、');
   const needsCheck = r => ['本文だけ', '写真あり（照合前）'].includes(r['確認の状態']) || /要確認/.test(r['備考'] || '') || (COR.get(String(r.id)) || []).some(c => c['状態'] === '未決');
   const srcTag = r => (r['出典の種類'] || '').startsWith('付録') ? '<span class="tag">付録の調査</span>' : '';
   const kindTag = r => (v(r['銘の種類']) && r['銘の種類'] !== '不明') ? `<span class="tag">${esc(r['銘の種類'])}</span>` : '';
@@ -236,6 +238,7 @@
       const other = [s['別名'] && `別の書き方: ${s['別名']}`, s['最初の西暦年'] && `${s['最初の西暦年']}〜${s['最後の西暦年']}年`, `${s['件数']}件`].filter(Boolean).join('、');
       items += `<dt>瓦師</dt><dd><a href="?q=${encodeURIComponent(s['瓦師ID'])}">${esc(s['瓦師ID'])} ${esc(s['代表名'])}</a>（${esc(other)}）${s['同じ人かもしれない瓦師ID（要確認）'] ? `<br>同じ人かもしれない: ${shiLinks(s['同じ人かもしれない瓦師ID（要確認）'])}` : ''}${s['一族かもしれない瓦師ID（苗字と地域が同じ・要確認）'] ? `<br>一族かもしれない（苗字と地域が同じ）: ${shiLinks(s['一族かもしれない瓦師ID（苗字と地域が同じ・要確認）'])}` : ''}</dd>`;
     }
+    if (v(r['同じ瓦の行'])) items += `<dt>同じ瓦の行</dt><dd>${sameLinks(r['同じ瓦の行'])}（別の資料に載っている同じ瓦）</dd>`;
     const rp = REP.get(r['報告書ID']);
     if (rp || v(r['報告書名'])) {
       const t = rp ? (rp['書名'] || v(r['報告書名'])) : v(r['報告書名']);
@@ -289,7 +292,7 @@
     const words = $('q').value.toLowerCase().split(/[\s　]+/).filter(Boolean);
     const t = $('fTemple').value, e = $('fEra').value, a = $('fArea').value, ph = $('fPhoto').checked, kd = $('fKind').value, ck = $('fCheck').checked;
     let rows = all.filter(r =>
-      words.every(w => r._text.includes(w)) &&
+      words.every(w => /^#\d+$/.test(w) ? String(r.id) === w.slice(1) : r._text.includes(w)) &&
       (!t || v(r['建造物']) === t) && (!e || r._era === e) && (!a || v(r['現区画']) === a) &&
       (!ph || pageLinks(r)) && (!kd || v(r['銘の種類']) === kd) && (!ck || needsCheck(r)));
     const s = $('sort').value;
