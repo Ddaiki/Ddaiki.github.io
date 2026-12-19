@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>主な瓦師の家系と産地 | Daiki Hasegawa</title>
+  <meta name="description" content="文化財修理報告書の瓦刻印・箆書きから、主な瓦師の家系と産地ごとに仕事を年代順に並べたページ。">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root { --ink: #2c2c2c; --sub: #666; --line: #e4e2dc; --bg: #fafaf8; --card: #fff; --accent: #8a5a2b; }
+    body { font-family: 'Hiragino Sans', 'Meiryo', sans-serif; background: var(--bg); color: var(--ink); line-height: 1.6; }
+    a { color: var(--accent); }
+    header { background: var(--ink); color: #fff; padding: 28px 16px; text-align: center; }
+    header h1 { font-size: 1.35rem; margin: 6px 0 4px; }
+    header p { font-size: 0.85rem; opacity: 0.75; }
+    header a { color: #ccc; font-size: 0.85rem; text-decoration: none; }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 0 16px 40px; }
+    .note { font-size: 0.85rem; color: var(--sub); margin: 18px 0 10px; }
+    nav.toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 18px; font-size: 0.9rem; }
+    nav.toc h2 { font-size: 0.8rem; color: var(--sub); margin: 6px 0 2px; font-weight: normal; }
+    nav.toc a { display: inline-block; margin: 2px 12px 2px 0; text-decoration: none; }
+    .chart { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 18px; overflow-x: auto; }
+    .chart svg { display: block; min-width: 640px; width: 100%; height: auto; }
+    .chart text { font-size: 11px; fill: var(--sub); }
+    .chart .lab { fill: var(--ink); font-size: 12px; }
+    section.g { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+    section.g h3 { font-size: 1.05rem; }
+    section.g .kind { font-size: 0.75rem; border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; margin-left: 6px; background: #f6f4ef; font-weight: normal; }
+    section.g p.desc { font-size: 0.85rem; color: var(--sub); margin: 4px 0 8px; }
+    ol.works { list-style: none; border-left: 2px solid var(--line); margin-left: 4.2em; }
+    ol.works li { position: relative; padding: 3px 0 3px 12px; font-size: 0.9rem; }
+    ol.works li .y { position: absolute; left: -4.6em; width: 4em; text-align: right; color: var(--sub); font-variant-numeric: tabular-nums; }
+    ol.works li .meta { color: var(--sub); font-size: 0.82rem; }
+    ol.works li.gap { color: var(--sub); font-size: 0.8rem; padding-top: 8px; }
+    .tag.warn { display: inline-block; font-size: 0.7rem; border: 1px solid #e8c48a; border-radius: 10px; padding: 0 6px; background: #fff4e0; color: #8a5a2b; margin-left: 4px; }
+    footer { text-align: center; padding: 30px 16px; font-size: 0.8rem; color: #999; border-top: 1px solid #ddd; }
+  </style>
+<!-- Google Analytics -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-LWYHBZDC4L"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-LWYHBZDC4L');
+</script>
+</head>
+<body>
+<header>
+  <p><a href="kawara.html">← 瓦刻印・箆書き一覧に戻る</a></p>
+  <h1>主な瓦師の家系と産地</h1>
+  <p>同じ家系・同じ産地の仕事を年代順に並べたもの（試作）</p>
+</header>
+<div class="wrap">
+  <p class="note">家系は名前の一致、産地は「瓦師所在」の書き方でまとめた機械的なまとまりです。同じ家・同じ人とは限りません。名前をクリックすると一覧のその行を開きます。</p>
+  <nav class="toc" id="toc"></nav>
+  <div class="chart" id="chart"></div>
+  <div id="groups"><p class="note">読み込み中…</p></div>
+</div>
+<footer>文化財修理報告書をもとに作成。出典は一覧の各行を見てください。</footer>
+<script>
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function parseCSV(text) {
+    const rows = []; let row = [], cell = '', q = false;
+    text = text.replace(/^\uFEFF/, '');
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    const head = rows.shift();
+    return rows.filter(r => r.some(x => x.trim())).map(r => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ''])));
+  }
+  const get = u => fetch(u, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(parseCSV);
+  const slug = (s, i) => 'g' + i;
+  const needs = x => ['本文だけ', '写真あり（照合前）'].includes(x['確認の状態']);
+
+  function chart(groups, byG) {
+    const ys = groups.flatMap(g => byG.get(g['グループ']).map(x => Number(x['西暦年'])).filter(Boolean));
+    if (!ys.length) return '';
+    const y0 = Math.floor(Math.min(...ys) / 50) * 50, y1 = Math.ceil(Math.max(...ys) / 50) * 50;
+    const L = 190, W = 900, R = 20, H = 22, top = 24;
+    const X = y => L + (y - y0) / (y1 - y0) * (W - L - R);
+    let s = `<svg viewBox="0 0 ${W} ${top + groups.length * H + 10}" role="img" aria-label="家系と産地ごとの年代">`;
+    for (let y = y0; y <= y1; y += 50) s += `<line x1="${X(y)}" x2="${X(y)}" y1="${top - 6}" y2="${top + groups.length * H}" stroke="#eee"/><text x="${X(y)}" y="14" text-anchor="middle">${y}</text>`;
+    groups.forEach((g, i) => {
+      const cy = top + i * H + H / 2;
+      s += `<a href="#${slug(g, groups.indexOf(g))}"><text class="lab" x="${L - 8}" y="${cy + 4}" text-anchor="end">${esc(g['グループ'])}</text></a>`;
+      const yy = byG.get(g['グループ']).map(x => Number(x['西暦年'])).filter(Boolean);
+      if (yy.length > 1) s += `<line x1="${X(Math.min(...yy))}" x2="${X(Math.max(...yy))}" y1="${cy}" y2="${cy}" stroke="#d8c8b4" stroke-width="2"/>`;
+      yy.forEach(y => { s += `<circle cx="${X(y)}" cy="${cy}" r="3.5" fill="#8a5a2b" fill-opacity="0.75"><title>${y}</title></circle>`; });
+    });
+    return s + '</svg>';
+  }
+
+  Promise.all([get('data/kawara/keifu_groups.csv'), get('data/kawara/keifu.csv')]).then(([groups, rows]) => {
+    const byG = new Map(groups.map(g => [g['グループ'], []]));
+    rows.forEach(x => byG.get(x['グループ'])?.push(x));
+    const kinds = ['家系', '産地'];
+    $('toc').innerHTML = kinds.map(k => `<h2>${k}</h2>` + groups.map((g, i) => g['種類'] === k ? `<a href="#${slug(g, i)}">${esc(g['グループ'])}（${byG.get(g['グループ']).length}）</a>` : '').join('')).join('');
+    $('chart').innerHTML = chart(groups, byG);
+    $('groups').innerHTML = groups.map((g, i) => {
+      const xs = byG.get(g['グループ']);
+      const yy = xs.map(x => Number(x['西暦年'])).filter(Boolean);
+      const span = yy.length ? `${Math.min(...yy)}〜${Math.max(...yy)}年、` : '';
+      let gap = false;
+      const items = xs.map(x => {
+        let pre = '';
+        if (!x['西暦年'] && !gap) { gap = true; pre = '<li class="gap">年の分からないもの</li>'; }
+        const who = [x['役職'], x['瓦師名'] || '（名前なし）'].filter(Boolean).join(' ');
+        const meta = [x['銘記年号'], x['瓦師所在'] && `所在 ${x['瓦師所在']}`, [x['建造物'], x['建物']].filter(Boolean).join(' '), x['銘記場所'], x['銘の種類'] && x['銘の種類'] !== '不明' ? x['銘の種類'] : ''].filter(Boolean).join('／');
+        return pre + `<li><span class="y">${esc(x['西暦年'])}</span><a href="kawara.html?q=%23${encodeURIComponent(x['刻印のid'])}">${esc(who)}</a>${needs(x) ? '<span class="tag warn">要確認</span>' : ''} <span class="meta">${esc(meta)}</span></li>`;
+      }).join('');
+      return `<section class="g" id="${slug(g, i)}"><h3>${esc(g['グループ'])}<span class="kind">${esc(g['種類'])}</span></h3><p class="desc">${esc(g['説明'])}（${span}${xs.length}件）</p><ol class="works">${items}</ol></section>`;
+    }).join('');
+  }).catch(() => { $('groups').innerHTML = '<p class="note">データの読み込みに失敗しました。</p>'; });
+</script>
+</body>
+</html>

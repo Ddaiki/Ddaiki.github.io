@@ -18,11 +18,14 @@ MAPCSV = os.path.join(D, 'report_map.csv')
 CHKCSV = os.path.join(D, 'checks.csv')
 PAGECSV = os.path.join(D, 'pages.csv')
 CORCSV = os.path.join(D, 'corrections.csv')
+SAMECSV = os.path.join(D, 'same_tile.csv')
+KGCSV = os.path.join(D, 'keifu_groups.csv')
+KFCSV = os.path.join(D, 'keifu.csv')
 CATALOG = sys.argv[1] if len(sys.argv) > 1 else None
 
 BASE = ['id','瓦師所在','B列','都道府県','現区画','役職','印','瓦師名','細工人など','その他銘記','銘記年号','西暦',
         '建造物','建物','報告書名','建造物所在','宗派など','銘記場所','棟梁','備考','記録者','写真']
-ADDED = ['瓦師ID','報告書ID','銘の種類','確認の状態','西暦年','瓦師所在の今の市町村','NDLのページ','出典の種類']
+ADDED = ['瓦師ID','報告書ID','銘の種類','確認の状態','西暦年','瓦師所在の今の市町村','NDLのページ','出典の種類','同じ瓦の行']
 
 def blank(s):
     t = (s or '').strip()
@@ -292,6 +295,16 @@ def main():
         for x in csv.DictReader(open(CHKCSV, encoding='utf-8-sig')):
             checks.setdefault(x['刻印のid'], []).append(x)
 
+    # 同じ瓦が別の資料にも載っている行（same_tile.csv のグループ）
+    same = {}
+    if os.path.exists(SAMECSV):
+        grp = defaultdict(list)
+        for x in csv.DictReader(open(SAMECSV, encoding='utf-8-sig')):
+            grp[x['グループ']].append(x['刻印のid'])
+        for ids in grp.values():
+            for i in ids:
+                same[i] = [j for j in ids if j != i]
+
     # kawara.csv に付ける列
     for r in rows:
         r['瓦師ID'] = sid.get(person_key(r), '')
@@ -308,6 +321,7 @@ def main():
         r['西暦年'] = year_of(r)
         r['瓦師所在の今の市町村'] = city_of(r)
         r['出典の種類'] = '付録の調査（修理した建物ではない）' if blank(r['備考']).startswith('付録の調査') else '修理の報告書'
+        r['同じ瓦の行'] = '／'.join(same.get(r['id'], []))
         r['NDLのページ'] = pages_of(r, checks.get(r['id'], []), cors.get(r['id'], []), pages.get(r['id'], []))
     with open(KCSV, 'w', encoding='utf-8', newline='') as f:
         w = csv.DictWriter(f, fieldnames=BASE + ADDED, extrasaction='ignore', lineterminator='\n')
@@ -362,7 +376,31 @@ def main():
         cols = ['報告書ID','書名','刊行年','NDL資料番号','建造物','建物','件数','照合のしかた','キー']
         w = csv.DictWriter(f, fieldnames=cols, lineterminator='\n'); w.writeheader()
         w.writerows(sorted(rinfo.values(), key=lambda x: x['報告書ID']))
-    print(len(rows), 'rows;', len(out), 'kawarashi;', len(rinfo), 'reports')
+    # 主な瓦師の家系と産地（keifu_groups.csv の条件で行を集め、年代順に並べる）
+    nk = 0
+    if os.path.exists(KGCSV):
+        def hit(cond, val):
+            if not cond:
+                return True
+            neg = cond.startswith('!')
+            m = re.search(cond[1:] if neg else cond, val or '')
+            return (not m) if neg else bool(m)
+        kf = []
+        for g in csv.DictReader(open(KGCSV, encoding='utf-8-sig')):
+            got = [r for r in rows if hit(g['瓦師名の条件'], r['瓦師名']) and hit(g['瓦師所在の条件'], r['瓦師所在'])
+                   and hit(g['役職の条件'], r['役職']) and hit(g['建造物所在の条件'], r['建造物所在'])]
+            got.sort(key=lambda r: (r['西暦年'] == '', int(r['西暦年'] or 0), int(r['id'])))
+            for r in got:
+                kf.append({'グループ': g['グループ'], '種類': g['種類'], '刻印のid': r['id'], '西暦年': r['西暦年'],
+                           '銘記年号': blank(r['銘記年号']), '瓦師名': blank(r['瓦師名']), '役職': blank(r['役職']),
+                           '瓦師所在': blank(r['瓦師所在']), '建造物': blank(r['建造物']), '建物': blank(r['建物']),
+                           '銘記場所': blank(r['銘記場所']), '銘の種類': r['銘の種類'], '確認の状態': r['確認の状態'],
+                           '瓦師ID': r['瓦師ID']})
+        with open(KFCSV, 'w', encoding='utf-8', newline='') as f:
+            w = csv.DictWriter(f, fieldnames=['グループ','種類','刻印のid','西暦年','銘記年号','瓦師名','役職','瓦師所在','建造物','建物','銘記場所','銘の種類','確認の状態','瓦師ID'], lineterminator='\n')
+            w.writeheader(); w.writerows(kf)
+        nk = len(kf)
+    print(len(rows), 'rows;', len(out), 'kawarashi;', len(rinfo), 'reports;', nk, 'keifu')
 
 if __name__ == '__main__':
     main()
