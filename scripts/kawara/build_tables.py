@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""瓦データベースの別表を作り直す。
+
+kawara.csv の元の列（id〜写真）はそのまま残し、最後の「付けた列」だけを計算し直す。
+瓦師ID・報告書IDは、既にある kawarashi.csv / reports.csv の番号を引き継ぐ（番号は使い回さない）。
+corrections.csv と places.csv は手で直す表なので、このスクリプトは書き換えない。
+
+使い方: python3 scripts/kawara/build_tables.py [建造物目録の data.json]
+"""
+import csv, json, re, sys, os
+from collections import defaultdict, OrderedDict
+
+D = os.path.join(os.path.dirname(__file__), '..', '..', 'data', 'kawara')
+KCSV = os.path.join(D, 'kawara.csv')
+SCSV = os.path.join(D, 'kawarashi.csv')
+RCSV = os.path.join(D, 'reports.csv')
+CATALOG = sys.argv[1] if len(sys.argv) > 1 else None
+
+BASE = ['id','瓦師所在','B列','都道府県','現区画','役職','印','瓦師名','細工人など','その他銘記','銘記年号','西暦',
+        '建造物','建物','報告書名','建造物所在','宗派など','銘記場所','棟梁','備考','記録者','写真']
+ADDED = ['瓦師ID','報告書ID','銘の種類','確認の状態','西暦年','瓦師所在の今の市町村']
+
+def blank(s):
+    t = (s or '').strip()
+    return '' if t in ('＊', '*') else t
+
+# ---- 名前の表記ゆれ（確かな物だけ同じ人にする）----
+def norm_name(n):
+    n = blank(n)
+    if not n or set(n) <= set('□？?…・'):
+        return ''
+    n = re.sub(r'[\s　]+', '', n)
+    n = re.sub(r'[（(][^）)]*[）)]', '', n)
+    for a, b in [('ヱ','エ'),('ェ','エ'),('衞','衛'),('右エ門','右衛門'),('左エ門','左衛門'),('エ門','衛門')]:
+        n = n.replace(a, b)
+    n = re.sub(r'(製瓦場作|作之|造之|製|作|造)$', '', n)
+    return n
+
+# 報告書などの根拠で同じ人と分かった行（刻印のid → 代表の正規化名, 根拠）
+# 名前だけで決めると別の時代の同姓の人まで混ざるので、行ごとに書く
+SAME_PERSON_ROWS = {
+    '174': ('横山源三郎', '相国寺本堂の報告書で「昭和十三修補・大佛横山」の刻印と「京ト大仏横山源三郎」の箆書が同じ修理（NDL 14092051 コマ39）'),
+    '175': ('横山源三郎', '相国寺本堂の報告書で「昭和十三修補・大佛横山」の刻印と「京ト大仏横山源三郎」の箆書が同じ修理（NDL 14092051 コマ39）'),
+}
+
+GENERIC = {'左衛門','右衛門','兵衛','太郎','次郎','三郎','衛門','加賀','左エ門','作','製'}
+
+def person_key(r):
+    if r['id'] in SAME_PERSON_ROWS:
+        return SAME_PERSON_ROWS[r['id']][0]
+    return norm_name(r['瓦師名'])
+
+def strip_title(n):
+    return re.sub(r'^(藤原朝臣|藤原|秦|平安城|大佛|大仏)', '', n)
+
+# ---- 銘の種類（本文の言葉から自動で分ける。迷う物は「不明」）----
+def kind_of(r):
+    t = ' '.join(blank(r[k]) for k in ('銘記場所','備考','その他銘記','役職'))
+    ks = []
+    if re.search('棟札', t): ks.append('棟札')
+    if re.search('墨書', t): ks.append('墨書')
+    if re.search('文書|下行帳|清算書|勘定書|記録板', t): ks.append('文書')
+    if re.search('箆|ヘラ|へら', t): ks.append('箆書')
+    if re.search('刻印|押印|印刻|印$|^印|の印|印。|スタンプ', t) or blank(r['備考']) in ('印','刻印'): ks.append('刻印')
+    if re.search('陰刻|刻銘|刻み|と刻', t) and '刻印' not in ks: ks.append('刻銘')
+    return '・'.join(OrderedDict.fromkeys(ks)) or '不明'
+
+# ---- 今の市町村（現区画から）----
+KYOTO_WARDS = {'東山区','伏見区','中京区','南区','右京区','西京区','上京区','北区','山科区','下京区','左京区'}
+PREF_CITY = {'宇治市':'京都府宇治市','八幡市':'京都府八幡市','綾部市':'京都府綾部市','舞鶴市':'京都府舞鶴市',
+             '向日市':'京都府向日市','相楽郡':'京都府相楽郡','加佐郡':'京都府加佐郡（今の舞鶴市・福知山市）',
+             '滋賀県大津市':'滋賀県大津市','京都市':'京都府京都市'}
+def city_of(r):
+    k = blank(r['現区画'])
+    if not k or k in ('不明','山城'):
+        return ''
+    if k in KYOTO_WARDS:
+        return '京都府京都市' + k
+    if k in PREF_CITY:
+        return PREF_CITY[k]
+    if k == '大阪府' and '谷川' in r['瓦師所在'] + r['備考'] or '岬町' in r['備考']:
+        return '大阪府泉南郡岬町'
+    return k  # 府県名だけの物はそのまま
+
+def year_of(r):
+    m = re.search(r'(\d{3,4})', blank(r['西暦']))
+    return m.group(1) if m else ''
+
+# ---- 報告書 ----
+def tnorm(t):
+    t = re.sub(r'[\s　]+', '', t or '')
+    return t.replace('重文', '重要文化財').replace('報告所', '報告書').replace('國寶', '国宝').replace('萬', '万')
+
+ALIAS = {'横梅院': '衡梅院'}
+
+def match_catalog(cat, temple, bldg, title):
+    """(資料, 照合のしかた) を返す。迷う物は資料なし。"""
+    if not cat:
+        return None, ''
+    if title:
+        tt = tnorm(re.split(r'[:：]', title)[0])
+        core = re.sub(r'(修理工事報告書|修理工事報告|工事報告書|報告書)$', '', tt)
+        cand = [x for x in cat if core and core in tnorm(x['title'] + x.get('subtitle', ''))]
+        if len(cand) == 1:
+            return cand[0], '自動（データの書名と一致）'
+        if len(cand) > 1:
+            dig = [x for x in cand if x.get('digital_url')]
+            if len(dig) == 1:
+                return dig[0], '自動（データの書名、デジタル化された版）要確認'
+        return None, 'データの書名'
+    if not temple:
+        return None, ''
+    names = {tnorm(temple), tnorm(ALIAS.get(temple, temple))}
+    cand = [x for x in cat if any(n and n in tnorm(x['title']) for n in names)]
+    toks = [t for t in re.split(r'[・、,（）()\s　附及并並び]+', bldg or '') if len(t) >= 2]
+    if toks:
+        scored = [(sum(tnorm(t) in tnorm(x['title'] + x.get('subtitle', '')) for t in toks), x) for x in cand]
+        best = max((s for s, _ in scored), default=0)
+        hit = [x for s, x in scored if s == best and s > 0]
+        if not hit and len(cand) == 1:
+            return cand[0], '自動（書名に建造物名だけ）要確認'
+        cand = hit
+    else:
+        cand = []
+    if len(cand) == 1:
+        return cand[0], '自動（書名に建造物名と建物名）'
+    if len(cand) > 1:
+        dig = [x for x in cand if x.get('digital_url')]
+        if len(dig) == 1:
+            return dig[0], '自動（候補のうちデジタル化された版）要確認'
+        return None, '候補が複数: ' + '／'.join(sorted({tnorm(x['title'])[:30] for x in cand}))[:150]
+    return None, '未確定'
+
+def pid_of(x):
+    return (x.get('digital_url') or '').rsplit('/', 1)[-1] if x else ''
+
+def main():
+    rows = list(csv.DictReader(open(KCSV, encoding='utf-8-sig')))
+    cat = None
+    if CATALOG:
+        cat = [x for x in json.load(open(CATALOG, encoding='utf-8')) if x.get('title')]
+
+    # 既にある番号を引き継ぐ
+    old_s = list(csv.DictReader(open(SCSV, encoding='utf-8-sig'))) if os.path.exists(SCSV) else []
+    s_by_key = {}
+    for s in old_s:  # 代表名を先に、別名は他の代表名とぶつからない時だけ
+        s_by_key[norm_name(s['代表名'])] = s['瓦師ID']
+    for s in old_s:
+        for a in [x for x in s['別名'].split('／') if x]:
+            s_by_key.setdefault(norm_name(a), s['瓦師ID'])
+    next_s = max([int(s['瓦師ID'][1:]) for s in old_s] + [0]) + 1
+    old_r = list(csv.DictReader(open(RCSV, encoding='utf-8-sig'))) if os.path.exists(RCSV) else []
+    r_by_key = {x['キー']: x for x in old_r}
+    next_r = max([int(x['報告書ID'][1:]) for x in old_r] + [0]) + 1
+
+    # 瓦師
+    groups = defaultdict(list)
+    for r in rows:
+        k = person_key(r)
+        if not k:
+            continue
+        groups[k].append(r)
+    sid = {}
+    for k in sorted(groups, key=lambda k: min(int(r['id']) for r in groups[k])):
+        if k in s_by_key:
+            sid[k] = s_by_key[k]
+        else:
+            sid[k] = 'K%04d' % next_s; next_s += 1
+
+    # 報告書（1冊を1行。同じ本は資料番号か書名でまとめる）
+    def rkey(r):
+        title = blank(r['報告書名'])
+        m, how = match_catalog(cat, blank(r['建造物']), blank(r['建物']), title)
+        if m:
+            k = 'P:' + (pid_of(m) or tnorm(m['title']))
+        elif title:
+            k = 'T:' + re.sub(r'[.．]|[(（][^)）]*[)）]$', '', tnorm(re.split(r'[:：]', title)[0]))
+        else:
+            k = 'B:' + blank(r['建造物']) + '|' + blank(r['建物'])
+        return k, m, how
+    rgroups = defaultdict(list); rmeta = {}
+    for r in rows:
+        if not (blank(r['建造物']) or blank(r['報告書名'])):
+            continue
+        k, m, how = rkey(r)
+        r['_rkey'] = k
+        rgroups[k].append(r)
+        rmeta.setdefault(k, (m, how, blank(r['報告書名'])))
+    rid = {}; rinfo = {}
+    for k in sorted(rgroups, key=lambda k: min(int(r['id']) for r in rgroups[k])):
+        rid[k] = r_by_key[k]['報告書ID'] if k in r_by_key else 'R%03d' % next_r
+        if k not in r_by_key:
+            next_r += 1
+        rr = rgroups[k]; m, how, title = rmeta[k]
+        prev = r_by_key.get(k)
+        hand = prev and prev.get('照合のしかた', '').startswith('手')
+        rinfo[k] = {
+            '報告書ID': rid[k], 'キー': k,
+            '書名': prev['書名'] if hand else (re.sub(r'[\s　]+', '', m['title']) if m else title),
+            '刊行年': prev['刊行年'] if hand else (str(m.get('pub_year') or '') if m else ''),
+            'NDL資料番号': prev['NDL資料番号'] if hand else pid_of(m),
+            '建造物': '／'.join(OrderedDict.fromkeys(blank(r['建造物']) for r in rr if blank(r['建造物']))),
+            '建物': '／'.join(OrderedDict.fromkeys(blank(r['建物']) for r in rr if blank(r['建物']))),
+            '件数': str(len(rr)),
+            '照合のしかた': prev['照合のしかた'] if hand else how,
+        }
+
+    # kawara.csv に付ける列
+    for r in rows:
+        r['瓦師ID'] = sid.get(person_key(r), '')
+        r['報告書ID'] = rid.get(r.get('_rkey'), '')
+        r['銘の種類'] = kind_of(r)
+        if not r.get('確認の状態'):
+            r['確認の状態'] = '手入力（未分類）' if int(r['id']) <= 483 else '本文だけ'
+        r['西暦年'] = year_of(r)
+        r['瓦師所在の今の市町村'] = city_of(r)
+    with open(KCSV, 'w', encoding='utf-8', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=BASE + ADDED, extrasaction='ignore', lineterminator='\n')
+        w.writeheader(); w.writerows(rows)
+
+    # kawarashi.csv
+    keys = sorted(groups, key=lambda k: sid[k])
+    out = []
+    for k in keys:
+        rr = groups[k]
+        names = list(OrderedDict.fromkeys(blank(r['瓦師名']) for r in rr))
+        rep = max(names, key=lambda n: (sum(blank(r['瓦師名']) == n for r in rr), len(n)))
+        yrs = sorted(int(r['西暦年']) for r in rr if r['西暦年'])
+        cand = []
+        mycity = {r['瓦師所在の今の市町村'] for r in rr if r['瓦師所在の今の市町村']}
+        for k2 in keys:
+            if k2 == k:
+                continue
+            a, b = strip_title(k), strip_title(k2)
+            short = a if len(a) <= len(b) else b
+            if len(short) < 2 or short in GENERIC or not (a == b or a in b or b in a):
+                continue
+            c2 = {r['瓦師所在の今の市町村'] for r in groups[k2] if r['瓦師所在の今の市町村']}
+            if mycity and c2 and not (mycity & c2):
+                continue
+            cand.append(sid[k2])
+        note = '／'.join(OrderedDict.fromkeys(SAME_PERSON_ROWS[r['id']][1] for r in rr if r['id'] in SAME_PERSON_ROWS))
+        out.append({'瓦師ID': sid[k], '代表名': rep, '別名': '／'.join(n for n in names if n != rep),
+                    '所在（記載）': '／'.join(OrderedDict.fromkeys(blank(r['瓦師所在']) for r in rr if blank(r['瓦師所在']))),
+                    '今の市町村': '／'.join(OrderedDict.fromkeys(r['瓦師所在の今の市町村'] for r in rr if r['瓦師所在の今の市町村'])),
+                    '最初の西暦年': str(yrs[0]) if yrs else '', '最後の西暦年': str(yrs[-1]) if yrs else '',
+                    '件数': str(len(rr)),
+                    '建造物': '／'.join(OrderedDict.fromkeys(blank(r['建造物']) for r in rr if blank(r['建造物']))),
+                    '同じ人かもしれない瓦師ID（要確認）': '／'.join(cand), 'まとめた根拠': note})
+    with open(SCSV, 'w', encoding='utf-8', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=list(out[0].keys()), lineterminator='\n'); w.writeheader(); w.writerows(out)
+
+    with open(RCSV, 'w', encoding='utf-8', newline='') as f:
+        cols = ['報告書ID','書名','刊行年','NDL資料番号','建造物','建物','件数','照合のしかた','キー']
+        w = csv.DictWriter(f, fieldnames=cols, lineterminator='\n'); w.writeheader()
+        w.writerows(sorted(rinfo.values(), key=lambda x: x['報告書ID']))
+    print(len(rows), 'rows;', len(out), 'kawarashi;', len(rinfo), 'reports')
+
+if __name__ == '__main__':
+    main()
