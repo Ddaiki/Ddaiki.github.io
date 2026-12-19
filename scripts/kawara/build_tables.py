@@ -22,7 +22,7 @@ CATALOG = sys.argv[1] if len(sys.argv) > 1 else None
 
 BASE = ['id','瓦師所在','B列','都道府県','現区画','役職','印','瓦師名','細工人など','その他銘記','銘記年号','西暦',
         '建造物','建物','報告書名','建造物所在','宗派など','銘記場所','棟梁','備考','記録者','写真']
-ADDED = ['瓦師ID','報告書ID','銘の種類','確認の状態','西暦年','瓦師所在の今の市町村','NDLのページ']
+ADDED = ['瓦師ID','報告書ID','銘の種類','確認の状態','西暦年','瓦師所在の今の市町村','NDLのページ','出典の種類']
 
 def blank(s):
     t = (s or '').strip()
@@ -55,7 +55,21 @@ def person_key(r):
     return norm_name(r['瓦師名'])
 
 def strip_title(n):
-    return re.sub(r'^(藤原朝臣|藤原|秦|平安城|大佛|大仏)', '', n)
+    n = re.sub(r'^(藤原朝臣|藤原|秦|平安城|大佛|大仏)', '', n)
+    n = re.sub(r'^.{1,8}?[尉椽守](?=橘)', '', n)   # 谷口石見尉橘吉長 → 橘吉長
+    return re.sub(r'^([橘源平])氏', r'\1', n)      # 橘氏義長 → 橘義長
+
+GIVEN = r'(衛門|ヱ門|エ門|兵衛|郎|助|吉|蔵|作|治|七|八|之|輔|夫|門|介|平|次|松)$'
+NOT_SURNAME = {'藤原','加賀','大佛','大仏','御用','南都','西京','京都'}
+
+def surname_of(n):
+    """苗字らしい所（頭の2字、橘は1字）。分からない時は空"""
+    n = strip_title(n)
+    if n.startswith('橘') and len(n) >= 3:
+        return '橘'
+    if len(n) >= 4 and re.search(GIVEN, n) and not re.search(r'[□＊ぁ-んァ-ン]', n[:2]) and n[:2] not in NOT_SURNAME:
+        return n[:2]
+    return ''
 
 # ---- 銘の種類（本文の言葉から自動で分ける。迷う物は「不明」）----
 def kind_of(r):
@@ -293,6 +307,7 @@ def main():
                 r['写真'] = c['写真']  # 元の値が空の時だけ入れる
         r['西暦年'] = year_of(r)
         r['瓦師所在の今の市町村'] = city_of(r)
+        r['出典の種類'] = '付録の調査（修理した建物ではない）' if blank(r['備考']).startswith('付録の調査') else '修理の報告書'
         r['NDLのページ'] = pages_of(r, checks.get(r['id'], []), cors.get(r['id'], []), pages.get(r['id'], []))
     with open(KCSV, 'w', encoding='utf-8', newline='') as f:
         w = csv.DictWriter(f, fieldnames=BASE + ADDED, extrasaction='ignore', lineterminator='\n')
@@ -319,6 +334,18 @@ def main():
             if mycity and c2 and not (mycity & c2):
                 continue
             cand.append(sid[k2])
+        # 一族かもしれない: 苗字が同じで、今の市町村が同じ（どちらも空なら同じ建造物）。同じ人の候補は除く
+        fam = []
+        sn = surname_of(k)
+        if sn:
+            mybld = {blank(r['建造物']) for r in rr if blank(r['建造物'])}
+            for k2 in keys:
+                if k2 == k or sid[k2] in cand or surname_of(k2) != sn:
+                    continue
+                c2 = {r['瓦師所在の今の市町村'] for r in groups[k2] if r['瓦師所在の今の市町村']}
+                b2 = {blank(r['建造物']) for r in groups[k2] if blank(r['建造物'])}
+                if (mycity and c2 and (mycity & c2)) or (not mycity and not c2 and (mybld & b2)):
+                    fam.append(sid[k2])
         note = '／'.join(OrderedDict.fromkeys(SAME_PERSON_ROWS[r['id']][1] for r in rr if r['id'] in SAME_PERSON_ROWS))
         out.append({'瓦師ID': sid[k], '代表名': rep, '別名': '／'.join(n for n in names if n != rep),
                     '所在（記載）': '／'.join(OrderedDict.fromkeys(blank(r['瓦師所在']) for r in rr if blank(r['瓦師所在']))),
@@ -326,7 +353,8 @@ def main():
                     '最初の西暦年': str(yrs[0]) if yrs else '', '最後の西暦年': str(yrs[-1]) if yrs else '',
                     '件数': str(len(rr)),
                     '建造物': '／'.join(OrderedDict.fromkeys(blank(r['建造物']) for r in rr if blank(r['建造物']))),
-                    '同じ人かもしれない瓦師ID（要確認）': '／'.join(cand), 'まとめた根拠': note})
+                    '同じ人かもしれない瓦師ID（要確認）': '／'.join(cand),
+                    '一族かもしれない瓦師ID（苗字と地域が同じ・要確認）': '／'.join(fam), 'まとめた根拠': note})
     with open(SCSV, 'w', encoding='utf-8', newline='') as f:
         w = csv.DictWriter(f, fieldnames=list(out[0].keys()), lineterminator='\n'); w.writeheader(); w.writerows(out)
 

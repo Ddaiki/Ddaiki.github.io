@@ -222,16 +222,19 @@
   const date = r => [v(r['銘記年号']), v(r['西暦']) && `（${v(r['西暦'])}）`].filter(Boolean).join(' ');
   const bldg = r => [v(r['建造物']), v(r['建物'])].filter(Boolean).join(' ');
 
-  const DETAIL = ['その他銘記','細工人など','印','棟梁','備考','建造物所在','宗派など','都道府県','瓦師所在の今の市町村','確認の状態','記録者'];
+  const DETAIL = ['その他銘記','細工人など','印','棟梁','備考','建造物所在','宗派など','都道府県','瓦師所在の今の市町村','確認の状態','出典の種類','記録者'];
   const needsCheck = r => ['本文だけ', '写真あり（照合前）'].includes(r['確認の状態']) || /要確認/.test(r['備考'] || '') || (COR.get(String(r.id)) || []).some(c => c['状態'] === '未決');
+  const srcTag = r => (r['出典の種類'] || '').startsWith('付録') ? '<span class="tag">付録の調査</span>' : '';
   const kindTag = r => (v(r['銘の種類']) && r['銘の種類'] !== '不明') ? `<span class="tag">${esc(r['銘の種類'])}</span>` : '';
   const checkTag = r => needsCheck(r) ? '<span class="tag warn">要確認</span>' : '';
+  // 瓦師IDの並びを「K0001 名前」のリンクにする
+  const shiLinks = ids => ids.split('／').filter(Boolean).map(id => { const x = SHI.get(id); return `<a href="?q=${encodeURIComponent(id)}">${esc(id)}${x ? ' ' + esc(x['代表名']) : ''}</a>`; }).join('、');
   function detailHTML(r) {
     let items = DETAIL.filter(k => v(r[k])).map(k => `<dt>${esc(k)}</dt><dd>${esc(v(r[k]))}</dd>`).join('');
     const s = SHI.get(r['瓦師ID']);
     if (s) {
       const other = [s['別名'] && `別の書き方: ${s['別名']}`, s['最初の西暦年'] && `${s['最初の西暦年']}〜${s['最後の西暦年']}年`, `${s['件数']}件`].filter(Boolean).join('、');
-      items += `<dt>瓦師</dt><dd><a href="?q=${encodeURIComponent(s['瓦師ID'])}">${esc(s['瓦師ID'])} ${esc(s['代表名'])}</a>（${esc(other)}）${s['同じ人かもしれない瓦師ID（要確認）'] ? `<br>同じ人かもしれない: ${esc(s['同じ人かもしれない瓦師ID（要確認）'])}` : ''}</dd>`;
+      items += `<dt>瓦師</dt><dd><a href="?q=${encodeURIComponent(s['瓦師ID'])}">${esc(s['瓦師ID'])} ${esc(s['代表名'])}</a>（${esc(other)}）${s['同じ人かもしれない瓦師ID（要確認）'] ? `<br>同じ人かもしれない: ${shiLinks(s['同じ人かもしれない瓦師ID（要確認）'])}` : ''}${s['一族かもしれない瓦師ID（苗字と地域が同じ・要確認）'] ? `<br>一族かもしれない（苗字と地域が同じ）: ${shiLinks(s['一族かもしれない瓦師ID（苗字と地域が同じ・要確認）'])}` : ''}</dd>`;
     }
     const rp = REP.get(r['報告書ID']);
     if (rp || v(r['報告書名'])) {
@@ -323,7 +326,7 @@
       <article class="card">
         <div class="who">${esc(name(r))}${v(r['役職']) ? `<span class="role">${esc(v(r['役職']))}</span>` : ''}</div>
         <div class="meta">${esc(area(r))}</div>
-        <div class="where">${esc(bldg(r))}${v(r['銘記場所']) ? `　<span class="tag">${esc(v(r['銘記場所']))}</span>` : ''}${kindTag(r)}${checkTag(r)}</div>
+        <div class="where">${esc(bldg(r))}${v(r['銘記場所']) ? `　<span class="tag">${esc(v(r['銘記場所']))}</span>` : ''}${kindTag(r)}${srcTag(r)}${checkTag(r)}</div>
         <div class="meta">${esc(date(r) || '年代の記載なし')} ${r._era !== '不明' ? `<span class="tag">${esc(r._era)}</span>` : ''} ${pageLinks(r)}</div>
         <details><summary>くわしく</summary>${detailHTML(r)}</details>
       </article>`).join('') : '<p class="empty">該当するデータがありません</p>';
@@ -336,7 +339,7 @@
         <td class="year">${esc(date(r))}</td>
         <td>${esc(bldg(r))}</td>
         <td>${esc(v(r['銘記場所']))}</td>
-        <td>${kindTag(r)}${checkTag(r)}</td>
+        <td>${kindTag(r)}${srcTag(r)}${checkTag(r)}</td>
         <td>${pageLinks(r)}</td>
       </tr>
       <tr class="more" data-for="${esc(r.id)}" hidden><td colspan="8">${detailHTML(r)}</td></tr>`).join('')
