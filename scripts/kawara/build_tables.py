@@ -141,16 +141,19 @@ def pid_of(x):
 def koma_refs(text):
     """「14088720 コマ39・49」「NDL 13267605 コマ28,29」などから (資料番号, コマ) を取り出す"""
     out = []
-    for m in re.finditer(r'(\d{6,9})\s*コマ\s*(\d+(?:\s*[・,、]\s*\d+)*)', text or ''):
+    for m in re.finditer(r'(\d{6,9})\s*コマ\s*(\d{1,4}(?:\s*[・,、]\s*\d{1,4}(?!\d))*)', text or ''):
         for k in re.split(r'\s*[・,、]\s*', m.group(2)):
             out.append((m.group(1), k))
     return out
 
 
 def pages_of(r, chk, cor, pg):
-    """NDLの該当ページ。「資料番号/コマ/種別」を「; 」でつなぐ。種別は 図版 か 本文"""
+    """NDLの該当ページ。「資料番号/コマ/種別/図版の番号」を「; 」でつなぐ。種別は 図版 か 本文。図版の番号は分かる時だけ"""
     seen = OrderedDict()
-    def add(pid, k, kind):
+    where = {}
+    def add(pid, k, kind, fig=''):
+        if fig:
+            where[(pid, str(int(k)))] = fig.replace('/', '／').replace(';', '；')
         key = (pid, str(int(k)))
         if key not in seen:
             seen[key] = kind
@@ -165,11 +168,12 @@ def pages_of(r, chk, cor, pg):
         add(m.group(1), m.group(2), '図版')
     for c in chk:
         kind = '図版' if c['確認の状態'].startswith('写真') or c['写真'] else '本文'
+        fig = c.get('図版の番号') or ''
         m = re.search(r'dl\.ndl\.go\.jp/pid/(\d+)/1/(\d+)', c['写真'] or '')
         if m:
-            add(m.group(1), m.group(2), '図版')
+            add(m.group(1), m.group(2), '図版', fig)
         for pid, k in koma_refs(c['根拠（資料番号・コマ）']):
-            add(pid, k, kind)
+            add(pid, k, kind, fig if kind == '図版' else '')
     for pid, k in koma_refs(r.get('備考')):
         add(pid, k, '本文')
     for c in cor:
@@ -177,7 +181,7 @@ def pages_of(r, chk, cor, pg):
             add(pid, k, '図版' if c['読み方'] in ('写真', '画像') else '本文')
     for x in pg:
         add(x['NDL資料番号'], x['コマ'], x['種別'] or '本文')
-    return '; '.join(f'{p}/{k}/{v}' for (p, k), v in seen.items())
+    return '; '.join(f'{p}/{k}/{v}' + (f'/{where[(p, k)]}' if (p, k) in where else '') for (p, k), v in seen.items())
 
 
 def main():
