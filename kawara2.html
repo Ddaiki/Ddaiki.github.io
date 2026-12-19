@@ -278,7 +278,7 @@
         <div class="who">${esc(name(r))}${v(r['役職']) ? `<span class="role">${esc(v(r['役職']))}</span>` : ''}</div>
         <div class="meta">${esc(area(r))}</div>
         <div class="where">${esc(bldg(r))}${v(r['銘記場所']) ? `　<span class="tag">${esc(v(r['銘記場所']))}</span>` : ''}</div>
-        <div class="meta">${esc(date(r) || '年代の記載なし')} <span class="tag">${esc(r._era)}</span> ${photoLink(r['写真'])}</div>
+        <div class="meta">${esc(date(r) || '年代の記載なし')} ${r._era !== '不明' ? `<span class="tag">${esc(r._era)}</span>` : ''} ${photoLink(r['写真'])}</div>
         <details><summary>くわしく</summary>${detailHTML(r)}</details>
       </article>`).join('') : '<p class="empty">該当するデータがありません</p>';
 
