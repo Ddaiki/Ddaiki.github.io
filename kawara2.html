@@ -195,7 +195,7 @@
   }
 
   const name = r => v(r['瓦師名']) || '（名前なし）';
-  const area = r => [v(r['瓦師所在']), v(r['現区画']) && `（${v(r['現区画'])}）`].filter(Boolean).join('');
+  const area = r => { const k = v(r['現区画']) === '不明' ? '' : v(r['現区画']); return [v(r['瓦師所在']), k && `（${k}）`].filter(Boolean).join(''); };
   const date = r => [v(r['銘記年号']), v(r['西暦']) && `（${v(r['西暦'])}）`].filter(Boolean).join(' ');
   const bldg = r => [v(r['建造物']), v(r['建物'])].filter(Boolean).join(' ');
 
