@@ -7,7 +7,7 @@ corrections.csv と places.csv は手で直す表なので、このスクリプ�
 
 使い方: python3 scripts/kawara/build_tables.py [建造物目録の data.json]
 """
-import csv, json, re, sys, os
+import csv, re, json, re, sys, os
 from collections import defaultdict, OrderedDict
 
 D = os.path.join(os.path.dirname(__file__), '..', '..', 'data', 'kawara')
@@ -19,13 +19,14 @@ CHKCSV = os.path.join(D, 'checks.csv')
 PAGECSV = os.path.join(D, 'pages.csv')
 CORCSV = os.path.join(D, 'corrections.csv')
 SAMECSV = os.path.join(D, 'same_tile.csv')
+TODOCSV = os.path.join(D, 'to_check.csv')
 KGCSV = os.path.join(D, 'keifu_groups.csv')
 KFCSV = os.path.join(D, 'keifu.csv')
 CATALOG = sys.argv[1] if len(sys.argv) > 1 else None
 
 BASE = ['id','瓦師所在','B列','都道府県','現区画','役職','印','瓦師名','細工人など','その他銘記','銘記年号','西暦',
         '建造物','建物','報告書名','建造物所在','宗派など','銘記場所','棟梁','備考','記録者','写真']
-ADDED = ['瓦師ID','報告書ID','銘の種類','確認の状態','西暦年','瓦師所在の今の市町村','NDLのページ','出典の種類','同じ瓦の行']
+ADDED = ['瓦師ID','報告書ID','銘の種類','確認の状態','確認すること','西暦年','瓦師所在の今の市町村','NDLのページ','出典の種類','同じ瓦の行']
 
 def blank(s):
     t = (s or '').strip()
@@ -206,6 +207,58 @@ def koma_refs(text):
     return out
 
 
+def _komas(r):
+    out = []
+    for x in str(r.get('NDLのページ') or '').split(';'):
+        a = x.strip().split('/')
+        if len(a) >= 2 and a[1].isdigit() and a[1] not in out:
+            out.append(a[1])
+    return out[:3]
+
+
+def _todo_phrase(t):
+    t = t.strip(' 、')
+    t = re.sub(r'^（|）$', '', t)
+    t = re.sub(r'(は|が)?((?:本文|画像|写真|本文の続き|図版)(?:で|を見て))?[（(]?要確認[）)]?$', lambda m: ('を' if m.group(1) else 'を') + (m.group(2) or '') + '確かめる', t)
+    t = t.replace('要確認', '確かめる')
+    return t
+
+
+def todo_of(r, cor, override):
+    """要確認の行で、人が何を確かめればよいかを一言で書く。"""
+    parts = []
+    if override:
+        parts.append(override)
+    else:
+        for k in ['建造物', '建物', '銘記場所', '瓦師名', '銘記年号', '備考']:
+            for sent in re.split(r'[。]', blank(r.get(k))):
+                for piece in re.findall(r'[^（）。]*要確認[^（）。]*', sent):
+                    ph = _todo_phrase(piece)
+                    if ph and ph not in parts and len(ph) > 3:
+                        parts.append(ph)
+    for c in cor:
+        if c.get('状態') == '未決':
+            parts.append(f"{c['列']}の読みを決める（今「{c.get('今の値') or c.get('元の値')}」、別の読み「{c.get('別の読み・直し案')}」）")
+    ks = _komas(r)
+    koma = ('NDL コマ' + '・'.join(ks)) if ks else '出典のページ'
+    nm = blank(r.get('瓦師名'))
+    nm = '' if nm in ('', '＊', '□') else nm
+    yr = blank(r.get('銘記年号'))
+    yr = '' if yr in ('', '＊') else yr
+    oth = blank(r.get('その他銘記'))
+    bits = ([f"瓦師名「{nm}」"] if nm else []) + ([f"年「{yr}」"] if yr else []) + ([f"銘の文{oth}" if oth.startswith("「") else f"銘の文「{oth}」"] if oth and not nm and oth != '＊' else [])
+    what = 'と'.join(bits) if bits else '銘の文'
+    st = r.get('確認の状態')
+    if st == '写真あり（照合前）':
+        parts.append(f"{koma} の写真で銘を見て、{what}が合うか確かめる")
+    elif st == '本文だけ' and not parts:
+        src = '機械で読んだ字（OCR）から取った行なので、' if 'OCR' in blank(r.get('備考')) else ''
+        parts.append(f"{src}{koma} の本文を開き、{what}が本文どおりか確かめる")
+    elif parts and ks and not any('コマ' in x for x in parts):
+        parts[-1] += f"（{koma}）"
+    return '／'.join(parts)
+
+
 def pages_of(r, chk, cor, pg):
     """NDLの該当ページ。「資料番号/コマ/種別/図版の番号」を「; 」でつなぐ。種別は 図版 か 本文。図版の番号は分かる時だけ"""
     seen = OrderedDict()
@@ -347,6 +400,12 @@ def main():
             for i in ids:
                 same[i] = [j for j in ids if j != i]
 
+    todo = {}
+    if os.path.exists(TODOCSV):
+        for x in csv.DictReader(open(TODOCSV, encoding='utf-8-sig')):
+            if x.get('確認すること'):
+                todo[x['刻印のid']] = x['確認すること']
+
     # kawara.csv に付ける列
     for r in rows:
         r['瓦師ID'] = sid.get(person_key(r), '')
@@ -365,6 +424,7 @@ def main():
         r['出典の種類'] = '付録の調査（修理した建物ではない）' if blank(r['備考']).startswith('付録の調査') else '修理の報告書'
         r['同じ瓦の行'] = '／'.join(same.get(r['id'], []))
         r['NDLのページ'] = pages_of(r, checks.get(r['id'], []), cors.get(r['id'], []), pages.get(r['id'], []))
+        r['確認すること'] = todo_of(r, cors.get(r['id'], []), todo.get(r['id'], ''))
     with open(KCSV, 'w', encoding='utf-8', newline='') as f:
         w = csv.DictWriter(f, fieldnames=BASE + ADDED, extrasaction='ignore', lineterminator='\n')
         w.writeheader(); w.writerows(rows)

@@ -66,7 +66,8 @@
     .more-btn[hidden] { display: none; }
     .empty { text-align: center; color: #999; padding: 40px 0; }
     footer { text-align: center; padding: 30px 16px; font-size: 0.8rem; color: #999; border-top: 1px solid #ddd; }
-  </style>
+    .detail dd.todo { background: #fff4d6; border-left: 3px solid #e0a800; padding: 2px 6px; }
+</style>
 <!-- Google Analytics -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-LWYHBZDC4L"></script>
 <script>
@@ -225,14 +226,15 @@
   const DETAIL = ['その他銘記','細工人など','印','棟梁','備考','建造物所在','宗派など','都道府県','瓦師所在の今の市町村','確認の状態','出典の種類','記録者'];
   // 同じ瓦が別の資料にも載っている行（番号のリンク）
   const sameLinks = ids => ids.split('／').filter(Boolean).map(id => `<a href="?q=%23${encodeURIComponent(id)}">番号${esc(id)}</a>`).join('、');
-  const needsCheck = r => ['本文だけ', '写真あり（照合前）'].includes(r['確認の状態']) || /要確認/.test(r['備考'] || '') || (COR.get(String(r.id)) || []).some(c => c['状態'] === '未決');
+  const needsCheck = r => ['本文だけ', '写真あり（照合前）'].includes(r['確認の状態']) || /要確認/.test(r['備考'] || '') || (COR.get(String(r.id)) || []).some(c => c['状態'] === '未決') || !!v(r['確認すること']);
   const srcTag = r => (r['出典の種類'] || '').startsWith('付録') ? '<span class="tag">付録の調査</span>' : '';
   const kindTag = r => (v(r['銘の種類']) && r['銘の種類'] !== '不明') ? `<span class="tag">${esc(r['銘の種類'])}</span>` : '';
-  const checkTag = r => needsCheck(r) ? '<span class="tag warn">要確認</span>' : '';
+  const checkTag = r => needsCheck(r) ? `<span class="tag warn" title="${esc(v(r['確認すること']) || '要確認')}">要確認</span>` : '';
   // 瓦師IDの並びを「K0001 名前」のリンクにする
   const shiLinks = ids => ids.split('／').filter(Boolean).map(id => { const x = SHI.get(id); return `<a href="?q=${encodeURIComponent(id)}">${esc(id)}${x ? ' ' + esc(x['代表名']) : ''}</a>`; }).join('、');
   function detailHTML(r) {
-    let items = DETAIL.filter(k => v(r[k])).map(k => `<dt>${esc(k)}</dt><dd>${esc(v(r[k]))}</dd>`).join('');
+    let items = v(r['確認すること']) ? `<dt>確認すること</dt><dd class="todo">${esc(v(r['確認すること']))}</dd>` : '';
+    items += DETAIL.filter(k => v(r[k])).map(k => `<dt>${esc(k)}</dt><dd>${esc(v(r[k]))}</dd>`).join('');
     const s = SHI.get(r['瓦師ID']);
     if (s) {
       const other = [s['別名'] && `別の書き方: ${s['別名']}`, s['最初の西暦年'] && `${s['最初の西暦年']}〜${s['最後の西暦年']}年`, `${s['件数']}件`].filter(Boolean).join('、');
