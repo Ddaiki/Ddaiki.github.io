@@ -94,6 +94,14 @@
     return P.city.get(r['瓦師所在の今の市町村']) || null;
   }
 
+  // 建物は名前で探し、無ければ「建造物所在」に含まれる地名（市町村のおおよその中心）で置く
+  function placeBldg(r, P) {
+    const hit = P.bldg.get(v(r['建造物']));
+    if (hit) return hit;
+    const t = r['建造物所在'] || '';
+    return (t && P.loc.find(p => t.includes(p['照らし合わせる言葉']))) || null;
+  }
+
   function draw() {
     layer.clearLayers();
     const words = $('q').value.toLowerCase().split(/[\s　]+/).filter(Boolean);
@@ -136,10 +144,11 @@
       const pl = parseCSV(p);
       const P = { maker: pl.filter(x => x['種類'] === '瓦師所在'),
                   city: new Map(pl.filter(x => x['種類'] === '市町村').map(x => [x['照らし合わせる言葉'], x])),
-                  bldg: new Map(pl.filter(x => x['種類'] === '建造物').map(x => [x['照らし合わせる言葉'], x])) };
+                  bldg: new Map(pl.filter(x => x['種類'] === '建造物').map(x => [x['照らし合わせる言葉'], x])),
+                  loc: pl.filter(x => x['種類'] === '建物の所在地') };
       rows = parseCSV(k).map(r => {
         const y = Number(r['西暦年']) || null;
-        return { ...r, _from: v(r['瓦師名']) ? placeMaker(r, P) : null, _to: P.bldg.get(v(r['建造物'])) || null, _era: eraOf(y),
+        return { ...r, _from: v(r['瓦師名']) ? placeMaker(r, P) : null, _to: placeBldg(r, P), _era: eraOf(y),
                  _text: [r['瓦師名'], r['瓦師ID'], r['瓦師所在'], r['建造物'], r['建物']].join(' ').toLowerCase() };
       });
       const cnt = (key) => { const m = new Map(); rows.forEach(r => m.set(r[key], (m.get(r[key]) || 0) + 1)); return m; };
